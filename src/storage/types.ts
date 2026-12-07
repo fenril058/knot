@@ -69,6 +69,9 @@ export type PageMeta = {
 export type PageSnapshot = PageMeta & { lines: Line[] };
 
 export type PageVisitMetrics = { views: number; accessed: number };
+
+/** ページの履歴の 1 版（#383）。ops は保存した行操作。版 0 から順に適用すると各版を復元できる。 */
+export type PageCommitRecord = { version: number; created: number; actor: Actor | null; ops: LineOp[] };
 export type PageSummary = PageMeta & PageVisitMetrics & { descriptions: string[]; linked: number };
 export type PageSort = 'updated' | 'created' | 'linked' | 'title' | 'views' | 'accessed';
 export type ListPageSummariesOptions = { skip: number; limit: number; sort: PageSort; pinnedFirst?: boolean };
@@ -248,6 +251,8 @@ export interface Storage extends AttachmentRepository {
   getPageByTitle(projectId: string, titleLcValue: string): Promise<PageSnapshot | null>;
   getPageById(pageId: string): Promise<PageSnapshot | null>;
   getPageAuthors(pageId: string): Promise<{ user: Actor | null; lastUpdateUser: Actor | null }>;
+  /** ページのすべてのコミットを版の昇順で返す（ページの履歴、#383）。作者の Actor が無ければ actor は null */
+  listPageCommits(pageId: string): Promise<PageCommitRecord[]>;
   listPages(projectId: string): Promise<PageMeta[]>;
   listPageSummaries(
     projectId: string,

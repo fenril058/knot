@@ -1,6 +1,7 @@
 import { ulid } from '../../core/id.ts';
 import { encodeTitleForUrl, pageHref } from '../../core/title.ts';
 import { requestSettledPage, type SettledPage } from '../editSession.ts';
+import { historyRows, parseHistoryCommits, replayHistory, restoredText, type HistoryVersion } from './history.ts';
 import { duplicateOps } from './ops.ts';
 
 type DialogElements = { dialog: HTMLDialogElement; form: HTMLFormElement; error: HTMLElement };
@@ -152,6 +153,7 @@ const renameTitle = requireElement('#rename-title', HTMLInputElement);
 const rewriteLinks = requireElement('#rename-rewrite-links', HTMLInputElement);
 
 requireElement('#duplicate-button', HTMLButtonElement).addEventListener('click', () => duplicate.dialog.showModal());
+requireElement('#history-button', HTMLButtonElement).addEventListener('click', () => openHistory());
 requireElement('#rename-button', HTMLButtonElement).addEventListener('click', () => rename.dialog.showModal());
 requireElement('#delete-button', HTMLButtonElement).addEventListener('click', () => remove.dialog.showModal());
 for (const button of document.querySelectorAll<HTMLButtonElement>('[data-dialog-close]')) {
@@ -232,6 +234,122 @@ remove.form.addEventListener('submit', (event) => {
       window.location.assign(`/${encodeURIComponent(project)}`);
     } catch {
       showError(remove, '通信に失敗しました。もう一度お試しください');
+    }
+  })();
+});
+
+// ページの履歴（#383）。開くたびに履歴を読み直し、スライダーで版をたどる。「この版の本文に戻す」は、
+// 他のページ操作と同じく手元の編集を保存し終えてから、今の版を基準に全文置換（ADR 0014）を送る。
+const history = dialogElements('history');
+const historyLoading = requireElement('#history-loading', HTMLElement);
+const historyControls = requireElement('#history-controls', HTMLElement);
+const historySlider = requireElement('#history-slider', HTMLInputElement);
+const historyMeta = requireElement('#history-meta', HTMLElement);
+const historyLines = requireElement('#history-lines', HTMLOListElement);
+const historyRestore = requireElement('#history-restore', HTMLButtonElement);
+let historyVersions: HistoryVersion[] = [];
+
+function selectedHistoryVersion(): HistoryVersion | undefined {
+  return historyVersions[Number(historySlider.value) - 1];
+}
+
+function renderHistoryVersion(): void {
+  const selected = selectedHistoryVersion();
+  if (selected === undefined) return;
+  const latest = historyVersions.at(-1);
+  const created = new Date(selected.created * 1000);
+  const changes = [
+    selected.inserted === 0 ? '' : `+${selected.inserted}`,
+    selected.updated === 0 ? '' : `~${selected.updated}`,
+    selected.deleted === 0 ? '' : `−${selected.deleted}`,
+  ].filter((part) => part !== '').join(' ');
+  historyMeta.textContent = [
+    `版 ${selected.version} / ${latest?.version ?? selected.version}`,
+    `${exactFormat.format(created)}（${relativeTime(created)}）`,
+    selected.actorName ?? '',
+    changes,
+  ].filter((part) => part !== '').join(' ・ ');
+  const index = Number(historySlider.value) - 1;
+  historyLines.replaceChildren(...historyRows(historyVersions[index - 1]?.lines ?? [], selected).map((row) => {
+    const item = document.createElement(row.kind === 'removed' ? 'del' : 'li');
+    if (row.kind === 'removed') {
+      const wrapper = document.createElement('li');
+      wrapper.className = 'history-removed';
+      item.textContent = row.text;
+      wrapper.append(item);
+      return wrapper;
+    }
+    item.textContent = row.text;
+    if (row.kind === 'changed') item.className = 'history-changed';
+    return item;
+  }));
+  historyRestore.disabled = selected === latest;
+}
+
+historySlider.addEventListener('input', renderHistoryVersion);
+
+// 関数宣言にすると巻き上げで dataset の検査より前に呼べることになり、project と pageId の絞り込みが効かない。
+const openHistory = (): void => {
+  history.error.hidden = true;
+  historyLoading.hidden = false;
+  historyControls.hidden = true;
+  historyLines.replaceChildren();
+  historyRestore.disabled = true;
+  historyVersions = [];
+  history.dialog.showModal();
+  const signal = operationSignal(history.dialog);
+  void (async () => {
+    const current = await settledOrShowError(history, signal);
+    if (current === undefined) return;
+    try {
+      const response = await fetch(
+        `/api/knot/pages/${encodeURIComponent(project)}/${encodeTitleForUrl(current.title)}/history?pageId=${encodeURIComponent(pageId)}`,
+        { headers: { 'X-Knot-Client': 'page-menu' } },
+      );
+      if (abandoned(history, signal)) return;
+      if (!response.ok) return showError(history, await errorMessage(response));
+      const versions = replayHistory(parseHistoryCommits(await response.json()));
+      if (abandoned(history, signal)) return;
+      historyVersions = versions;
+      historySlider.max = String(versions.length);
+      historySlider.value = String(versions.length);
+      historyLoading.hidden = true;
+      historyControls.hidden = versions.length === 0;
+      renderHistoryVersion();
+    } catch (error) {
+      if (abandoned(history, signal)) return;
+      historyLoading.hidden = true;
+      showError(history, error instanceof TypeError ? '通信に失敗しました。もう一度お試しください' : '履歴を読み込めませんでした');
+    }
+  })();
+};
+
+history.form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  history.error.hidden = true;
+  const selected = selectedHistoryVersion();
+  if (selected === undefined || selected === historyVersions.at(-1)) return;
+  historyRestore.disabled = true;
+  const signal = operationSignal(history.dialog);
+  void (async () => {
+    const current = await settledOrShowError(history, signal);
+    if (current === undefined) return;
+    try {
+      const response = await fetch(`/api/knot/pages/${encodeURIComponent(project)}/${encodeTitleForUrl(current.title)}/text`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Knot-Client': 'page-menu' },
+        body: JSON.stringify({ pageId, baseVersion: current.version, text: restoredText(current.title, selected) }),
+      });
+      if (abandoned(history, signal)) return;
+      if (!response.ok) {
+        historyRestore.disabled = false;
+        if (response.status === 409) return showError(history, '他の編集と競合しました。履歴を開き直してください');
+        return showError(history, await errorMessage(response));
+      }
+      window.location.reload();
+    } catch {
+      historyRestore.disabled = false;
+      showError(history, '通信に失敗しました。もう一度お試しください');
     }
   })();
 });

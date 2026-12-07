@@ -485,6 +485,34 @@ function concurrentMutationInput(commitId: string, title: string) {
   };
 }
 
+void test('D1 listPageCommits returns every commit in version order with its actor and ops', async () => {
+  const { server, db } = await testDatabase();
+  try {
+    const storage = await seedMutationProject(db);
+    await storage.commit({
+      projectId: 'project-1', pageId: 'page-1', commitId: 'commit-1', baseVersion: 0,
+      ops: [{ type: 'insert', id: 'line-1', after: '_head', text: 'Home' }], actorId: 'actor-1', now: 200,
+    });
+    await storage.commit({
+      projectId: 'project-1', pageId: 'page-1', commitId: 'commit-2', baseVersion: 1,
+      ops: [{ type: 'insert', id: 'line-2', after: 'line-1', text: 'body' }], actorId: 'actor-2', now: 300,
+    });
+    assert.deepEqual(await storage.listPageCommits('page-1'), [
+      {
+        version: 1, created: 200, actor: { id: 'actor-1', name: 'actor-1', displayName: 'actor-1' },
+        ops: [{ type: 'insert', id: 'line-1', after: '_head', text: 'Home' }],
+      },
+      {
+        version: 2, created: 300, actor: { id: 'actor-2', name: 'actor-2', displayName: 'actor-2' },
+        ops: [{ type: 'insert', id: 'line-2', after: 'line-1', text: 'body' }],
+      },
+    ]);
+    assert.deepEqual(await storage.listPageCommits('missing'), []);
+  } finally {
+    await server.close();
+  }
+});
+
 void test('D1 commit retry is idempotent and rejects commitId reuse', async () => {
   const { server, db } = await testDatabase();
   try {
