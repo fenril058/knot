@@ -28,6 +28,7 @@ const accountNames = [
   'direct-edit-e2e',
   'keyboard-e2e',
   'title-e2e',
+  'new-page-conflict-e2e',
   'wrap-e2e',
   'parity-e2e',
   'quote-e2e',
