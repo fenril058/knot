@@ -1,6 +1,10 @@
-import { EditorSelection, type ChangeSpec } from '@codemirror/state';
+import { EditorSelection, type ChangeSpec, type Text } from '@codemirror/state';
 import type { KeyBinding } from '@codemirror/view';
 import { indentLine, dedentLine } from '../indent.ts';
+import {
+  dedentBlock, dedentLines, indentBlock, indentLines, moveBlockDown, moveBlockUp, moveLinesDown, moveLinesUp,
+  type LineRange, type OutlineEdit,
+} from '../outline.ts';
 
 function changeSelectedLines(
   transform: (text: string) => string,
@@ -53,11 +57,86 @@ const wrapStrong: KeyBinding['run'] = (view) => {
   return true;
 };
 
+// 主選択が含む行の範囲（0 始まり）。複数行の選択が次の行の行頭で終わるときは、その行を含めない。
+function selectedLineRange(doc: Text, from: number, to: number): LineRange {
+  const first = doc.lineAt(from).number - 1;
+  const endLine = doc.lineAt(to);
+  const last = to > from && to === endLine.from && endLine.number - 1 > first ? endLine.number - 2 : endLine.number - 1;
+  return { first, last };
+}
+
+function mapPosition(doc: Text, edit: OutlineEdit, starts: readonly number[], position: number): number {
+  const line = doc.lineAt(position);
+  const index = line.number - 1;
+  const target = edit.lineMap[index] ?? index;
+  const column = Math.min(
+    Math.max(0, position - line.from + (edit.columnDelta[index] ?? 0)),
+    edit.lines[target]?.length ?? 0,
+  );
+  return (starts[target] ?? 0) + column;
+}
+
+// outline.ts の行の操作を、変わった行だけを置き換える 1 つの transaction にする。選択は、行の移動先へ
+// 同じ桁で写す。どの場合もキーを消費する。操作できないとき（タイトル行など）に CodeMirror の既定の
+// 割り当て（行の入れ替えなど）へ落ちると、タイトル行を動かしてしまう。
+function outlineCommand(
+  operation: (lines: readonly string[], range: LineRange) => OutlineEdit | null,
+  userEvent: string,
+): KeyBinding['run'] {
+  return (view) => {
+    const { doc, selection } = view.state;
+    const main = selection.main;
+    const lines = Array.from(doc.iterLines());
+    const edit = operation(lines, selectedLineRange(doc, main.from, main.to));
+    if (edit === null) return true;
+    let firstChanged = 0;
+    while (firstChanged < lines.length && lines[firstChanged] === edit.lines[firstChanged]) firstChanged++;
+    if (firstChanged === lines.length) return true;
+    let lastChanged = lines.length - 1;
+    while (lastChanged > firstChanged && lines[lastChanged] === edit.lines[lastChanged]) lastChanged--;
+    const starts: number[] = [];
+    let offset = 0;
+    for (const text of edit.lines) {
+      starts.push(offset);
+      offset += text.length + 1;
+    }
+    view.dispatch({
+      changes: {
+        from: doc.line(firstChanged + 1).from,
+        to: doc.line(lastChanged + 1).to,
+        insert: edit.lines.slice(firstChanged, lastChanged + 1).join('\n'),
+      },
+      selection: EditorSelection.range(
+        mapPosition(doc, edit, starts, main.anchor),
+        mapPosition(doc, edit, starts, main.head),
+      ),
+      scrollIntoView: true,
+      userEvent,
+    });
+    return true;
+  };
+}
+
+// Cosense のヘルプ「アウトライン編集」（#375）。Ctrl + 上下左右は行（範囲選択中は選んだ行）、Alt + 上下左右は
+// ブロックを動かす。左右は OS の既定の割り当て（単語単位の移動）を優先する Cosense の既定に合わせ、macOS では
+// Ctrl + 左右、Windows / Linux では Alt + 左右だけをアウトライン編集に使う。
+const outlineKeymap: KeyBinding[] = [
+  { key: 'Ctrl-ArrowUp', run: outlineCommand(moveLinesUp, 'move.line') },
+  { key: 'Ctrl-ArrowDown', run: outlineCommand(moveLinesDown, 'move.line') },
+  { key: 'Alt-ArrowUp', run: outlineCommand(moveBlockUp, 'move.line') },
+  { key: 'Alt-ArrowDown', run: outlineCommand(moveBlockDown, 'move.line') },
+  { mac: 'Ctrl-ArrowRight', run: outlineCommand(indentLines, 'input.indent') },
+  { mac: 'Ctrl-ArrowLeft', run: outlineCommand(dedentLines, 'delete.dedent') },
+  { win: 'Alt-ArrowRight', linux: 'Alt-ArrowRight', run: outlineCommand(indentBlock, 'input.indent') },
+  { win: 'Alt-ArrowLeft', linux: 'Alt-ArrowLeft', run: outlineCommand(dedentBlock, 'delete.dedent') },
+];
+
 export function editorKeymap(userName: string): KeyBinding[] {
   return [
     { key: 'Mod-i', run: insertIcon(userName) },
     { key: 'Mod-b', run: wrapStrong },
     { key: 'Tab', run: changeSelectedLines(indentLine) },
     { key: 'Shift-Tab', run: changeSelectedLines(dedentLine) },
+    ...outlineKeymap,
   ];
 }
