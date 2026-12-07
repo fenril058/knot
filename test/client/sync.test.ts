@@ -80,7 +80,7 @@ void test('新しいページの作成が同じタイトルのページと競合
   });
   const replaced = effect(effects, 'replace-document');
   assert.equal(replaced?.texts.filter((text) => text === 'Today').length, 1);
-  assert.deepEqual([...replaced?.texts ?? []].sort(), ['Today', 'local draft', 'remote body'].sort());
+  assert.deepEqual((replaced?.texts ?? []).toSorted(), ['Today', 'local draft', 'remote body'].toSorted());
   assert.equal(replaced?.texts[0], 'Today');
   const sent = effect(effects, 'send');
   assert.equal(sent?.commit.baseVersion, 1);
