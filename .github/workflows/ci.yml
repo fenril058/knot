@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: nixbuild/nix-quick-install-action@9f63be77f412a248c9d9a65a4c82cf066cdf8f0c # v35
+      - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
       - run: nix develop .#workflow --command actionlint -color .github/workflows/*.yml
       - run: nix develop .#workflow --command zizmor --strict-collection .
       - run: nix develop .#workflow --command ghalint run
@@ -46,7 +46,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: nixbuild/nix-quick-install-action@9f63be77f412a248c9d9a65a4c82cf066cdf8f0c # v35
+      - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
       - run: nix flake check --no-build
 
   test:
@@ -80,7 +80,7 @@ jobs:
           persist-credentials: false
       # nix-quick-install-action は max-jobs を設定しないので、Nix の既定値の 1 になる。
       # devShell の npm 依存は tarball ごとに derivation をビルドするため、並列にする。
-      - uses: nixbuild/nix-quick-install-action@9f63be77f412a248c9d9a65a4c82cf066cdf8f0c # v35
+      - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
         with:
           nix_conf: |
             max-jobs = auto
