@@ -1,5 +1,5 @@
 import { EditorSelection, type ChangeSpec, type Text } from '@codemirror/state';
-import type { KeyBinding } from '@codemirror/view';
+import type { Command, KeyBinding } from '@codemirror/view';
 import { indentLine, dedentLine } from '../indent.ts';
 import {
   dedentBlock, dedentLines, indentBlock, indentLines, moveBlockDown, moveBlockUp, moveLinesDown, moveLinesUp,
@@ -79,10 +79,10 @@ function mapPosition(doc: Text, edit: OutlineEdit, starts: readonly number[], po
 // outline.ts の行の操作を、変わった行だけを置き換える 1 つの transaction にする。選択は、行の移動先へ
 // 同じ桁で写す。どの場合もキーを消費する。操作できないとき（タイトル行など）に CodeMirror の既定の
 // 割り当て（行の入れ替えなど）へ落ちると、タイトル行を動かしてしまう。
-function outlineCommand(
+export function outlineCommand(
   operation: (lines: readonly string[], range: LineRange) => OutlineEdit | null,
   userEvent: string,
-): KeyBinding['run'] {
+): Command {
   return (view) => {
     const { doc, selection } = view.state;
     const main = selection.main;
