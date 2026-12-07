@@ -37,6 +37,31 @@ function showError(elements: DialogElements, message: string): void {
   elements.error.hidden = false;
 }
 
+// 複製先のタイトルにページがあると、commit API は 409 reason: version と、そのタイトルのページを返す（#165）。
+// 返ったページは複製元ではないので、rename / delete の競合の案内（showConflict）は使わない。
+// 他の 409 は応答の message か既定の文にする。
+async function showDuplicateError(elements: DialogElements, response: Response, project: string): Promise<void> {
+  if (response.status !== 409) return showError(elements, await errorMessage(response));
+  let body: { reason?: unknown; page?: { title?: unknown } };
+  try {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    body = await response.json() as typeof body;
+  } catch {
+    return showError(elements, `操作に失敗しました（${response.status}）`);
+  }
+  const existing = body?.page?.title;
+  if (body?.reason !== 'version' || typeof existing !== 'string') {
+    return showError(elements, `操作に失敗しました（${response.status}）`);
+  }
+  const link = document.createElement('a');
+  link.href = pageHref(project, existing);
+  link.textContent = existing;
+  elements.error.replaceChildren(
+    document.createTextNode('「'), link, document.createTextNode('」というページはすでにあります。別のタイトルを指定してください'),
+  );
+  elements.error.hidden = false;
+}
+
 async function showConflict(
   elements: DialogElements, response: Response, project: string, pageId: string, displayedTitle: string,
 ): Promise<void> {
@@ -179,7 +204,7 @@ duplicate.form.addEventListener('submit', (event) => {
         headers: { 'Content-Type': 'application/json', 'X-Knot-Client': 'page-menu' },
         body: JSON.stringify({ commitId: ulid(), baseVersion: 0, ops: duplicateOps(source.lines, newTitle, ulid) }),
       });
-      if (!response.ok) return showError(duplicate, await errorMessage(response));
+      if (!response.ok) return showDuplicateError(duplicate, response, project);
       window.location.assign(pageHref(project, newTitle));
     } catch {
       showError(duplicate, '通信に失敗しました。もう一度お試しください');
