@@ -25,6 +25,7 @@ const accountNames = [
   'e2e',
   'project-e2e',
   'recovery-e2e',
+  'conflict-e2e',
   'direct-edit-e2e',
   'keyboard-e2e',
   'title-e2e',
