@@ -273,6 +273,7 @@ ${pageNav(project.name, projectLink(project), { pageMenu: true })}
 <details id="page-actions" class="page-actions">
 <summary aria-label="ページの操作">${documentIcon}</summary>
 <div class="page-actions-menu">
+<button type="button" id="pin-button" data-pinned="${page.pinned ? 'true' : 'false'}">${page.pinned ? 'ピン留めを外す' : 'ピン留めする'}</button>
 <button type="button" id="duplicate-button">複製</button>
 <button type="button" id="rename-button">リネーム</button>
 <button type="button" id="delete-button">削除</button>

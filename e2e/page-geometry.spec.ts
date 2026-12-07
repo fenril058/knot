@@ -201,7 +201,7 @@ test('上部のバーにプロジェクト名を Cosense と同じ字で置き�
     const hit = document.elementFromPoint(box.left + 2, box.top + box.height / 2);
     return hit !== null && button.contains(hit);
   }));
-  expect(hits).toEqual([true, true, true]);
+  expect(hits).toEqual([true, true, true, true]);
   await page.locator('#rename-button').click({ position: { x: 2, y: 8 } });
   await expect(page.locator('#rename-dialog')).toBeVisible();
   await expect(page.locator('#editor-root .cm-editor')).toHaveCount(0);

@@ -151,6 +151,37 @@ const duplicateTitle = requireElement('#duplicate-title', HTMLInputElement);
 const renameTitle = requireElement('#rename-title', HTMLInputElement);
 const rewriteLinks = requireElement('#rename-rewrite-links', HTMLInputElement);
 
+// ピン留め（#378）。本文と版を変えないので、手元の編集の保存は待たない。押している間は二重に送らない。
+// 失敗したら、ボタンの文を変えずに alert で伝える（ダイアログを持たない操作なので、出す場所がほかに無い）。
+const pinButton = requireElement('#pin-button', HTMLButtonElement);
+function showPinned(pinned: boolean): void {
+  pinButton.dataset.pinned = String(pinned);
+  pinButton.textContent = pinned ? 'ピン留めを外す' : 'ピン留めする';
+}
+pinButton.addEventListener('click', () => {
+  if (pinButton.disabled) return;
+  const pinned = pinButton.dataset.pinned !== 'true';
+  pinButton.disabled = true;
+  void (async () => {
+    try {
+      const response = await fetch(`/api/knot/pages/${encodeURIComponent(project)}/${encodeTitleForUrl(pageTitle)}/pin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Knot-Client': 'page-menu' },
+        body: JSON.stringify({ pageId, pinned }),
+      });
+      if (!response.ok) {
+        window.alert(await errorMessage(response));
+        return;
+      }
+      showPinned(pinned);
+    } catch {
+      window.alert('通信に失敗しました。もう一度お試しください');
+    } finally {
+      pinButton.disabled = false;
+    }
+  })();
+});
+
 requireElement('#duplicate-button', HTMLButtonElement).addEventListener('click', () => duplicate.dialog.showModal());
 requireElement('#rename-button', HTMLButtonElement).addEventListener('click', () => rename.dialog.showModal());
 requireElement('#delete-button', HTMLButtonElement).addEventListener('click', () => remove.dialog.showModal());

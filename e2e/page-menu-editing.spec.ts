@@ -92,6 +92,34 @@ test('編集中に複製すると、手元の編集を含めて複製する', as
   expect(await pageLines(page, copy)).toEqual([copy, '本文の行 複製に入る編集']);
 });
 
+// ページの操作のメニューからピン留めし、プロジェクトのページ一覧の先頭に置く（#378）。
+test('メニューからピン留めすると一覧の先頭に並び、外すと戻る', async ({ page }, testInfo) => {
+  await loginE2eAccount(page, 'page-menu-e2e');
+  const title = `menu-pin-${testInfo.workerIndex}-${testInfo.repeatEachIndex}`;
+  await createE2ePage(page, title, ['ピン留めするページ']);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/e2e/${title}`);
+
+  await page.locator('#page-actions > summary').click();
+  const pin = page.locator('#pin-button');
+  await expect(pin).toHaveText('ピン留めする');
+  await pin.click();
+  await expect(pin).toHaveText('ピン留めを外す');
+
+  await page.goto('/e2e');
+  const card = page.locator('.card', { hasText: title });
+  await expect(card).toHaveClass(/\bpinned\b/);
+  await expect(page.locator('.card').first()).toHaveClass(/\bpinned\b/);
+
+  await page.goto(`/e2e/${title}`);
+  await page.locator('#page-actions > summary').click();
+  await expect(pin).toHaveText('ピン留めを外す');
+  await pin.click();
+  await expect(pin).toHaveText('ピン留めする');
+  await page.goto('/e2e');
+  await expect(page.locator('.card', { hasText: title })).not.toHaveClass(/\bpinned\b/);
+});
+
 type PageOperation = 'duplicate' | 'rename' | 'delete';
 
 // 編集中にページ操作を始め、手元の編集の保存を待っているあいだにダイアログを閉じ、閉じた後に追記してから、
