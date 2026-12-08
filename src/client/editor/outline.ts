@@ -13,8 +13,9 @@ export type LineRange = { first: number; last: number };
 // 操作の結果。lineMap[i] は元の i 行目の移動先、columnDelta[i] は元の i 行目の行頭に足した字数。
 export type OutlineEdit = { lines: string[]; range: LineRange; lineMap: number[]; columnDelta: number[] };
 
+// 字下げの深さ。パーサ（@progfay/scrapbox-parser）と同じく、行頭の空白（全角空白を含む \s）の字数で数える。
 function indentWidth(text: string): number {
-  return /^[ \t]*/u.exec(text)?.[0].length ?? 0;
+  return /^\s*/u.exec(text)?.[0].length ?? 0;
 }
 
 function baseIndent(lines: readonly string[], range: LineRange): number {
