@@ -4,7 +4,6 @@ import { DEFAULT_DATE_SETTINGS, formatsFromLines, parseDateSettings } from '../.
 
 void test('保存していない・壊れている設定は既定に戻す', () => {
   assert.deepEqual(DEFAULT_DATE_SETTINGS, {
-    dailyPageTitle: 'YYYY-MM-DD',
     timestampFormats: ['YYYY-MM-DD', 'YYYY-MM-DD HH:mm', 'HH:mm'],
   });
   for (const raw of [null, '', '{', 'null', '"text"', '[]']) {
@@ -12,18 +11,14 @@ void test('保存していない・壊れている設定は既定に戻す', () 
   }
 });
 
-void test('保存した設定を読み、正しくない項目だけを既定に戻す', () => {
+void test('保存した設定を読み、正しくない書式の並びは既定に戻す', () => {
   assert.deepEqual(
-    parseDateSettings(JSON.stringify({ dailyPageTitle: 'YYYY/M/D', timestampFormats: ['HH:mm', '[YYYY-MM-DD]'] })),
-    { dailyPageTitle: 'YYYY/M/D', timestampFormats: ['HH:mm', '[YYYY-MM-DD]'] },
-  );
-  assert.deepEqual(
-    parseDateSettings(JSON.stringify({ dailyPageTitle: ' ', timestampFormats: ['HH:mm'] })),
-    { dailyPageTitle: 'YYYY-MM-DD', timestampFormats: ['HH:mm'] },
+    parseDateSettings(JSON.stringify({ timestampFormats: ['HH:mm', '[YYYY-MM-DD]'] })),
+    { timestampFormats: ['HH:mm', '[YYYY-MM-DD]'] },
   );
   for (const timestampFormats of [[], ['HH:mm', ''], 'HH:mm', [1]]) {
     assert.deepEqual(
-      parseDateSettings(JSON.stringify({ dailyPageTitle: 'YYYY', timestampFormats })).timestampFormats,
+      parseDateSettings(JSON.stringify({ timestampFormats })).timestampFormats,
       DEFAULT_DATE_SETTINGS.timestampFormats,
       JSON.stringify(timestampFormats),
     );
