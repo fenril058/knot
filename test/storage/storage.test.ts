@@ -30,6 +30,8 @@ void test('不正・予約語のプロジェクト名を拒否する', async () 
   const { storage } = makeStorage();
   await assert.rejects(storage.ensureProject('Bad Name', 1), StorageError);
   await assert.rejects(storage.ensureProject('api', 1), StorageError);
+  // 設定の画面の path（#394）。
+  await assert.rejects(storage.ensureProject('settings', 1), StorageError);
   await storage.close();
 });
 

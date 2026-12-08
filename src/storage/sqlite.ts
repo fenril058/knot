@@ -51,7 +51,7 @@ import {
 
 const PROJECT_NAME_RE = /^[a-z0-9-]+$/;
 const MAX_PROJECT_NAME_LENGTH = 64;
-const RESERVED_PROJECT_NAMES = new Set(['api', 'login', 'files', 'assets']);
+const RESERVED_PROJECT_NAMES = new Set(['api', 'login', 'files', 'assets', 'settings']);
 const SQLITE_CONSTRAINT_UNIQUE = 2067;
 
 type AccountRow = {
