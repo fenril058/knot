@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { historyRows, parseHistoryCommits, replayHistory, restoredText } from '../../src/client/pageMenu/history.ts';
+import { applyOps } from '../../src/core/apply.ts';
+import { historyRows, parseHistoryCommits, replayHistory, restoreOps, sameBodyAsLatest } from '../../src/client/pageMenu/history.ts';
 
 const commits = [
   {
@@ -33,9 +34,27 @@ void test('replayHistory は版 0 から順に行操作を適用し、各版の�
   assert.deepEqual(versions[1]?.lines.map((line) => line.updatedVersion), [1, 2, 2]);
 });
 
-void test('restoredText は今のタイトルのまま、本文だけを過去の版にする', () => {
-  const versions = replayHistory(commits);
-  assert.equal(restoredText('New title', versions[1]!), 'New title\nfirst edited\n child');
+void test('restoreOps は最新の版に適用すると、タイトルは最新のまま、本文だけが過去の版になる行操作を返す', () => {
+  const renamed = replayHistory([
+    ...commits,
+    { version: 4, created: 400, actor: null, ops: [{ type: 'update' as const, id: 't', text: 'New title' }] },
+  ]);
+  const latest = renamed.at(-1)!;
+  let next = 0;
+  const ops = restoreOps(latest, renamed[1]!, () => `new-${next++}`);
+  const restored = applyOps(latest.lines, ops, { userId: '', now: 500, version: 5 });
+  assert.deepEqual(restored.map((line) => line.text), ['New title', 'first edited', ' child']);
+  // タイトルの行は書き換えない。
+  assert.equal(ops.some((op) => op.type !== 'insert' && op.id === 't'), false);
+});
+
+void test('sameBodyAsLatest は、本文が最新の版と同じ版（最新の版自身とタイトルだけを変えた版）を見分ける', () => {
+  const renamed = replayHistory([
+    ...commits,
+    { version: 4, created: 400, actor: null, ops: [{ type: 'update' as const, id: 't', text: 'New title' }] },
+  ]);
+  const latest = renamed.at(-1)!;
+  assert.deepEqual(renamed.map((version) => sameBodyAsLatest(latest, version)), [false, false, true, true]);
 });
 
 void test('parseHistoryCommits は形の違う応答を受け付けない', () => {

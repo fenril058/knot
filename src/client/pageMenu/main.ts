@@ -1,7 +1,7 @@
 import { ulid } from '../../core/id.ts';
 import { encodeTitleForUrl, pageHref } from '../../core/title.ts';
 import { requestSettledPage, type SettledPage } from '../editSession.ts';
-import { historyRows, parseHistoryCommits, replayHistory, restoredText, type HistoryVersion } from './history.ts';
+import { historyRows, parseHistoryCommits, replayHistory, restoreOps, sameBodyAsLatest, type HistoryVersion } from './history.ts';
 import { duplicateOps } from './ops.ts';
 
 type DialogElements = { dialog: HTMLDialogElement; form: HTMLFormElement; error: HTMLElement };
@@ -248,6 +248,8 @@ const historyMeta = requireElement('#history-meta', HTMLElement);
 const historyLines = requireElement('#history-lines', HTMLOListElement);
 const historyRestore = requireElement('#history-restore', HTMLButtonElement);
 let historyVersions: HistoryVersion[] = [];
+// 戻す操作を送ってから応答が届くまで。版を選び直しても、その間は次の操作を受け付けない。
+let restoring = false;
 
 function selectedHistoryVersion(): HistoryVersion | undefined {
   return historyVersions[Number(historySlider.value) - 1];
@@ -283,7 +285,7 @@ function renderHistoryVersion(): void {
     if (row.kind === 'changed') item.className = 'history-changed';
     return item;
   }));
-  historyRestore.disabled = selected === latest;
+  historyRestore.disabled = restoring || latest === undefined || sameBodyAsLatest(latest, selected);
 }
 
 historySlider.addEventListener('input', renderHistoryVersion);
@@ -324,31 +326,50 @@ const openHistory = (): void => {
   })();
 };
 
+// 戻す操作を終えたら、ダイアログが閉じられていなくても次の操作を受け付ける。
+const finishRestore = (): void => {
+  restoring = false;
+  renderHistoryVersion();
+};
+
 history.form.addEventListener('submit', (event) => {
   event.preventDefault();
+  if (restoring) return;
   history.error.hidden = true;
   const selected = selectedHistoryVersion();
-  if (selected === undefined || selected === historyVersions.at(-1)) return;
+  const latest = historyVersions.at(-1);
+  if (selected === undefined || latest === undefined || sameBodyAsLatest(latest, selected)) return;
+  // 基準は、画面を開いたときの版ではなく、履歴を読んだときの最新の版にする。画面を開いた後にほかの編集が
+  // 保存されていても、履歴を開き直せば戻せる。
+  const ops = restoreOps(latest, selected, ulid);
+  restoring = true;
   historyRestore.disabled = true;
   const signal = operationSignal(history.dialog);
   void (async () => {
+    // 手元の編集を保存し終えてから送る。保存で版が進んでいれば、下の送信は競合する。
     const current = await settledOrShowError(history, signal);
-    if (current === undefined) return;
+    if (current === undefined) {
+      finishRestore();
+      return;
+    }
     try {
-      const response = await fetch(`/api/knot/pages/${encodeURIComponent(project)}/${encodeTitleForUrl(current.title)}/text`, {
-        method: 'PUT',
+      const response = await fetch(`/api/knot/pages/${encodeURIComponent(project)}/${encodeTitleForUrl(current.title)}/commits`, {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Knot-Client': 'page-menu' },
-        body: JSON.stringify({ pageId, baseVersion: current.version, text: restoredText(current.title, selected) }),
+        body: JSON.stringify({ pageId, commitId: ulid(), baseVersion: latest.version, ops }),
       });
-      if (abandoned(history, signal)) return;
+      if (abandoned(history, signal)) {
+        finishRestore();
+        return;
+      }
       if (!response.ok) {
-        historyRestore.disabled = false;
+        finishRestore();
         if (response.status === 409) return showError(history, '他の編集と競合しました。履歴を開き直してください');
         return showError(history, await errorMessage(response));
       }
       window.location.reload();
     } catch {
-      historyRestore.disabled = false;
+      finishRestore();
       showError(history, '通信に失敗しました。もう一度お試しください');
     }
   })();

@@ -294,6 +294,7 @@ export class SqliteStorage implements Storage {
   }
 
   async listPageCommits(pageId: string): Promise<PageCommitRecord[]> {
+    // node:sqlite の all() は行を unknown の object で返す。列は直下の SELECT と一致する。
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     const rows = this.#db
       .prepare(

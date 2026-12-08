@@ -1,4 +1,5 @@
 import { applyOps } from '../../core/apply.ts';
+import { diffLines } from '../../core/diff.ts';
 import type { Line, LineOp } from '../../core/ops.ts';
 
 // ページの履歴（#383）。history API が返すコミットを版 0 から順に適用し、各版の本文を復元する。
@@ -82,8 +83,23 @@ export function historyRows(previous: readonly Line[], current: HistoryVersion):
   return rows;
 }
 
-// 「この版の本文に戻す」で送る全文。タイトルは今のタイトルのままにし、本文（2 行目以降）だけを過去の版にする。
-// 過去の版のタイトルへ戻すとリネームになり、ほかのページのタイトルとの衝突やリンクの扱いが要るため。
-export function restoredText(currentTitle: string, version: HistoryVersion): string {
-  return [currentTitle, ...version.lines.slice(1).map((line) => line.text)].join('\n');
+function bodyTexts(version: HistoryVersion): string[] {
+  return version.lines.slice(1).map((line) => line.text);
+}
+
+// 今の本文（最新の版の 2 行目以降）と同じ本文の版。戻しても何も変わらない。
+export function sameBodyAsLatest(latest: HistoryVersion, version: HistoryVersion): boolean {
+  const latestBody = bodyTexts(latest);
+  const body = bodyTexts(version);
+  return latestBody.length === body.length && latestBody.every((text, index) => text === body[index]);
+}
+
+// 「この版の本文に戻す」で送る行操作。最新の版（サーバ上の今のページ）を基準に、タイトル（1 行目）は今のまま、
+// 本文（2 行目以降）だけを過去の版にする。過去の版のタイトルへ戻すとリネームになり、ほかのページのタイトルとの
+// 衝突やリンクの扱いが要るため。全文置換の API ではなくエディタと同じ行操作のコミットにするのは、D1 のストレージが
+// 全文置換を持たないため。
+export function restoreOps(latest: HistoryVersion, version: HistoryVersion, makeId: () => string): LineOp[] {
+  const title = latest.lines[0];
+  if (title === undefined) return [];
+  return diffLines(latest.lines, [title.text, ...bodyTexts(version)], makeId);
 }
