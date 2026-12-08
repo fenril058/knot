@@ -146,15 +146,16 @@ function outlineCommand(
 }
 
 // Cosense のヘルプ「アウトライン編集」（#375）。Ctrl + 上下左右は行（範囲選択中は選んだ行）、Alt + 上下左右は
-// ブロックを動かす。左右は OS の既定の割り当て（単語単位の移動）を優先する Cosense の既定に合わせ、macOS では
-// Ctrl + 左右、Windows / Linux では Alt + 左右だけをアウトライン編集に使う。
+// ブロックを動かす。Windows の Cosense でも Ctrl + 左右でインデントが変わった（Zen ブラウザで観測）ので、
+// Ctrl + 左右はどの OS でもアウトライン編集に使い、Windows / Linux の単語単位の移動より優先する。macOS の
+// Alt + 左右（単語単位の移動）は、Cosense での挙動を観測していないので変えない。
 const outlineKeymap: KeyBinding[] = [
   { key: 'Ctrl-ArrowUp', run: outlineCommand(moveLinesUp, 'move.line') },
   { key: 'Ctrl-ArrowDown', run: outlineCommand(moveLinesDown, 'move.line') },
   { key: 'Alt-ArrowUp', run: outlineCommand(moveBlockUp, 'move.line') },
   { key: 'Alt-ArrowDown', run: outlineCommand(moveBlockDown, 'move.line') },
-  { mac: 'Ctrl-ArrowRight', run: outlineCommand(indentLines, 'input.indent') },
-  { mac: 'Ctrl-ArrowLeft', run: outlineCommand(dedentLines, 'delete.dedent') },
+  { key: 'Ctrl-ArrowRight', run: outlineCommand(indentLines, 'input.indent') },
+  { key: 'Ctrl-ArrowLeft', run: outlineCommand(dedentLines, 'delete.dedent') },
   { win: 'Alt-ArrowRight', linux: 'Alt-ArrowRight', run: outlineCommand(indentBlock, 'input.indent') },
   { win: 'Alt-ArrowLeft', linux: 'Alt-ArrowLeft', run: outlineCommand(dedentBlock, 'delete.dedent') },
 ];
