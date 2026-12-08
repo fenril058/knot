@@ -1,5 +1,6 @@
 import { rankTitles } from '../../core/match.ts';
 import { pageHref } from '../../core/title.ts';
+import { installTodayPageShortcut } from '../todayPage.ts';
 
 // 上部のバーの検索欄（#247）。入力中はタイトルの候補を入力欄の下に出す。候補を選ばずに Enter を
 // 押したときは form のまま送り、全文検索の結果ページへ移る（JavaScript が無いときと同じ）。
@@ -136,3 +137,6 @@ toggle?.addEventListener('click', (event) => {
   if (open) input.focus();
   else leaveSearch();
 });
+
+// 上部のバーがあるページ（プロジェクトの中）では、今日のページを開くショートカットを効かせる。
+installTodayPageShortcut(project);

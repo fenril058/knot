@@ -60,6 +60,7 @@ const accountNames = [
   'covered-mobile-e2e',
   'image-e2e',
   'image-mobile-e2e',
+  'date-e2e',
 ];
 for (const name of accountNames) {
   await storage.addAccount(
