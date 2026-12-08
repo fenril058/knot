@@ -23,6 +23,7 @@ import { titleAutocompletion } from './cm/complete.ts';
 import { doubleClickWordSelection, wordRange } from './cm/wordSelection.ts';
 import { syntaxHighlighting } from './cm/decorations.ts';
 import { editorKeymap } from './cm/keymap.ts';
+import { mobileToolbar } from './cm/mobileToolbar.ts';
 import { editStartPosition, imageSizeKey, keepCursorLineHeight, lineWysiwyg, type ImageSize } from './cm/lineWysiwyg.ts';
 import { pasteHandlers } from './cm/paste.ts';
 import { refreshTelomereGutter, telomereGutter } from './cm/telomere.ts';
@@ -792,6 +793,7 @@ async function start(initialTarget?: InitialEditTarget): Promise<void> {
       EditorView.lineWrapping,
       // caret を画面へ入れるときと、drag で選びながら scroll するときに、固定した UI に隠れた部分を画面の外として扱う。
       EditorView.scrollMargins.of(() => ({ top: coveredTop() })),
+      mobileToolbar(),
       historyExtension(),
       lineWysiwyg({ project, allowedImageHosts, allowedMediaHosts, knownPages, imageSizes, cspNonce }),
       doubleClickWordSelection,
