@@ -42,7 +42,12 @@ const touchPrimary = '(hover: none) and (pointer: coarse)';
 class MobileToolbar {
   readonly #view: EditorView;
   readonly #element: HTMLElement;
+  readonly #media = window.matchMedia(touchPrimary);
   readonly #place = (): void => this.placeAboveKeyboard();
+  // focus がエディタか帯の中にあるかを、focus の移動が終わってから見て、帯を出すか隠すかを決め直す。
+  readonly #refresh = (): void => {
+    requestAnimationFrame(() => this.show(this.#view.hasFocus || this.#element.contains(document.activeElement)));
+  };
 
   constructor(view: EditorView) {
     this.#view = view;
@@ -81,9 +86,13 @@ class MobileToolbar {
       });
       this.#element.append(button);
     }
+    // キーボードや支援技術で帯のボタンへ focus が移っても、帯を隠さない。隠すと、そのボタンを押せない。
+    this.#element.addEventListener('focusout', this.#refresh);
     document.body.append(this.#element);
     window.visualViewport?.addEventListener('resize', this.#place);
     window.visualViewport?.addEventListener('scroll', this.#place);
+    // 編集中に入力の機器が変わる（タブレットにキーボードとマウスをつなぐなど）と、出す条件も変わる。
+    this.#media.addEventListener('change', this.#refresh);
     this.show(view.hasFocus);
   }
 
@@ -92,12 +101,14 @@ class MobileToolbar {
   }
 
   update(update: ViewUpdate): void {
-    if (update.focusChanged) this.show(update.view.hasFocus);
+    if (!update.focusChanged) return;
+    if (update.view.hasFocus) this.show(true);
+    else this.#refresh();
   }
 
-  // 帯が出ている間に focus が本文から帯のボタンへ移ることは無い（pointerdown を止めている）。focus が外れたら隠す。
+  // 指やマウスで押しても focus は本文に残る（pointerdown を止めている）。focus がエディタと帯の外へ出たら隠す。
   show(focused: boolean): void {
-    const visible = focused && window.matchMedia(touchPrimary).matches;
+    const visible = focused && this.#media.matches;
     if (this.#element.hidden === !visible) return;
     this.#element.hidden = !visible;
     if (visible) this.placeAboveKeyboard();
@@ -116,6 +127,7 @@ class MobileToolbar {
   destroy(): void {
     window.visualViewport?.removeEventListener('resize', this.#place);
     window.visualViewport?.removeEventListener('scroll', this.#place);
+    this.#media.removeEventListener('change', this.#refresh);
     this.#element.remove();
   }
 }

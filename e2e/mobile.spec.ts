@@ -1342,3 +1342,57 @@ test('mobile browser は画面の下の端の行で打っても、caret をボ�
   expect(caret.top).toBeLessThan(bar.y - 10);
 });
 
+// キーボードや支援技術は、帯のボタンへ focus を移してから押す。focus がエディタから外れても、帯の中にある間は
+// 帯を隠さず、押した後はエディタへ focus を戻す。
+test('mobile browser は帯のボタンへ focus が移っても帯を隠さず、そのボタンで操作してエディタへ戻る', async ({ page }, testInfo) => {
+  await loginE2eAccount(page, 'toolbar-mobile-e2e');
+  const title = `toolbar-focus-${testInfo.project.name}-${testInfo.workerIndex}-${testInfo.repeatEachIndex}`;
+  await createE2ePage(page, title, ['A', 'B']);
+  await page.goto(`/e2e/${title}`);
+  await page.locator('.page-body .line-row').nth(2).tap();
+  const editor = page.locator('#editor-root .cm-content');
+  await expect(editor).toBeFocused();
+  const toolbar = page.getByRole('toolbar', { name: '編集の操作' });
+  await expect(toolbar).toBeVisible();
+
+  const indent = toolbar.getByRole('button', { name: 'インデントを深くする' });
+  await indent.focus();
+  await expect(indent).toBeFocused();
+  // focus の移動を受けて帯を出すか隠すかを決め直すのは、次の描画の前。2 フレーム待ってから見る。
+  await page.evaluate(() => new Promise((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(resolve));
+  }));
+  await expect(toolbar).toBeVisible();
+  await expect(indent).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(editor).toBeFocused();
+  await expect.poll(async () => {
+    const response = await page.request.get(`/api/pages/e2e/${title}`);
+    return (await response.json()).lines.map((line: { text: string }) => line.text);
+  }).toEqual([title, 'A', ' B']);
+});
+
+// 編集中に入力の機器が変わる（タブレットにキーボードとマウスをつなぐなど）と、帯を出す条件も変わる。focus は
+// エディタに残ったままなので、focus の移動だけを見ていると帯が残る。条件の変化は CDP で作るので Chromium だけ。
+test('mobile browser は編集中に入力の機器の条件が変わると、帯を隠し、戻ると出し直す', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile-chromium', 'hover と pointer の条件を CDP で切り替える');
+  await loginE2eAccount(page, 'toolbar-mobile-e2e');
+  const title = `toolbar-media-${testInfo.workerIndex}-${testInfo.repeatEachIndex}`;
+  await createE2ePage(page, title, ['A']);
+  await page.goto(`/e2e/${title}`);
+  await page.locator('.page-body .line-row').nth(1).tap();
+  const editor = page.locator('#editor-root .cm-content');
+  await expect(editor).toBeFocused();
+  const toolbar = page.getByRole('toolbar', { name: '編集の操作' });
+  await expect(toolbar).toBeVisible();
+
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'hover', value: 'hover' }, { name: 'pointer', value: 'fine' }] });
+  await expect(toolbar).toBeHidden();
+  await expect(editor).toBeFocused();
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'hover', value: 'none' }, { name: 'pointer', value: 'coarse' }] });
+  await expect(toolbar).toBeVisible();
+});
+
