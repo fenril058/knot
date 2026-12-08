@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { activateEditor, createE2ePage, loginE2eAccount } from './helpers.ts';
 
 // アウトライン編集のキー（#375）。chromium の project は Linux で動くので、左右は Alt + 左右がブロックの
-// インデント、Ctrl + 左右は単語単位の移動のまま。
+// インデント、Ctrl + 左右が行だけのインデント。
 
 async function savedLines(page: Page, title: string): Promise<string[]> {
   await expect(page.locator('#save-status')).toHaveText('保存済み');
@@ -37,7 +37,7 @@ test('Alt + 上下でブロックを、Ctrl + 上下で行だけを入れ替え�
   await expect(editorLines(page).first()).toHaveText(title);
 });
 
-test('Alt + 左右でブロックのインデントを変え、Ctrl + 左右は単語単位の移動のまま', async ({ page }, testInfo) => {
+test('Alt + 左右でブロックの、Ctrl + 左右で行だけのインデントを変える', async ({ page }, testInfo) => {
   await loginE2eAccount(page, 'outline-e2e');
   const title = `outline-indent-${testInfo.workerIndex}-${testInfo.repeatEachIndex}`;
   await createE2ePage(page, title, ['A', 'B', ' b1 word']);
@@ -50,9 +50,10 @@ test('Alt + 左右でブロックのインデントを変え、Ctrl + 左右は�
   await page.keyboard.press('Alt+ArrowLeft');
   expect(await savedLines(page, title)).toEqual([title, 'A', 'B', ' b1 word']);
 
+  // Ctrl + 左右は子の行を置いていく。
   await page.keyboard.press('Control+ArrowRight');
+  expect(await savedLines(page, title)).toEqual([title, 'A', ' B', ' b1 word']);
   await page.keyboard.press('Control+ArrowLeft');
-  await page.waitForTimeout(700);
   expect(await savedLines(page, title)).toEqual([title, 'A', 'B', ' b1 word']);
 });
 
