@@ -666,9 +666,12 @@ export class SqliteStorage implements Storage {
     this.#db.prepare('UPDATE pages SET image = ? WHERE id = ?').run(derived.image, pageId);
     if (derived.searchText === null) return;
     const insertLink = this.#db.prepare(
-      'INSERT OR IGNORE INTO links (project_id, source_page_id, target_title_lc, target_title) VALUES (?, ?, ?, ?)',
+      `INSERT OR IGNORE INTO links (project_id, source_page_id, target_title_lc, target_title, icon_only)
+       VALUES (?, ?, ?, ?, ?)`,
     );
-    for (const target of derived.links) insertLink.run(projectId, pageId, target.titleLc, target.title);
+    for (const target of derived.links) {
+      insertLink.run(projectId, pageId, target.titleLc, target.title, target.iconOnly ? 1 : 0);
+    }
     this.#db
       .prepare('INSERT INTO pages_fts (page_id, project_id, content) VALUES (?, ?, ?)')
       .run(pageId, projectId, derived.searchText);
@@ -716,7 +719,8 @@ export class SqliteStorage implements Storage {
     ).n;
     const rowsSql = visitSort
       ? `SELECT p.*, (
-           SELECT COUNT(*) FROM links l WHERE l.project_id = p.project_id AND l.target_title_lc = p.title_lc
+           SELECT COUNT(*) FROM links l
+             WHERE l.project_id = p.project_id AND l.target_title_lc = p.title_lc AND l.icon_only = 0
          ) AS linked,
          COALESCE((SELECT SUM(pv.views) FROM page_visits pv WHERE pv.page_id = p.id), 0) AS views,
          COALESCE((SELECT MAX(pv.visited) FROM page_visits pv WHERE pv.page_id = p.id), 0) AS accessed
@@ -726,7 +730,8 @@ export class SqliteStorage implements Storage {
       : opts.sort === 'linked'
         ? `WITH selected AS MATERIALIZED (
              SELECT p.id, p.pinned, p.updated, (
-               SELECT COUNT(*) FROM links l WHERE l.project_id = p.project_id AND l.target_title_lc = p.title_lc
+               SELECT COUNT(*) FROM links l
+             WHERE l.project_id = p.project_id AND l.target_title_lc = p.title_lc AND l.icon_only = 0
              ) AS linked
              FROM pages p WHERE p.project_id = ? AND p.deleted = 0
              ORDER BY ${orderByClause}
@@ -744,7 +749,8 @@ export class SqliteStorage implements Storage {
            LIMIT ? OFFSET ?
          )
          SELECT p.*, (
-             SELECT COUNT(*) FROM links l WHERE l.project_id = p.project_id AND l.target_title_lc = p.title_lc
+             SELECT COUNT(*) FROM links l
+             WHERE l.project_id = p.project_id AND l.target_title_lc = p.title_lc AND l.icon_only = 0
            ) AS linked,
            COALESCE((SELECT SUM(pv.views) FROM page_visits pv WHERE pv.page_id = p.id), 0) AS views,
            COALESCE((SELECT MAX(pv.visited) FROM page_visits pv WHERE pv.page_id = p.id), 0) AS accessed
@@ -781,7 +787,7 @@ export class SqliteStorage implements Storage {
     return (
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion
       this.#db
-        .prepare('SELECT COUNT(*) AS n FROM links WHERE project_id = ? AND target_title_lc = ?')
+        .prepare('SELECT COUNT(*) AS n FROM links WHERE project_id = ? AND target_title_lc = ? AND icon_only = 0')
         .get(projectId, titleLcValue) as { n: number }
     ).n;
   }
@@ -789,7 +795,7 @@ export class SqliteStorage implements Storage {
   #outboundLc(pageId: string): string[] {
     return (
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-      this.#db.prepare('SELECT target_title_lc FROM links WHERE source_page_id = ?').all(pageId) as {
+      this.#db.prepare('SELECT target_title_lc FROM links WHERE source_page_id = ? AND icon_only = 0').all(pageId) as {
         target_title_lc: string;
       }[]
     ).map((r) => r.target_title_lc);
@@ -828,9 +834,16 @@ export class SqliteStorage implements Storage {
     const back = this.#db
       .prepare(
         `SELECT p.* FROM pages p JOIN links l ON l.source_page_id = p.id
-         WHERE l.project_id = ? AND l.target_title_lc = ? AND p.id != ? AND p.deleted = 0`,
+         WHERE l.project_id = ? AND l.target_title_lc = ? AND l.icon_only = 0 AND p.id != ? AND p.deleted = 0`,
       )
       .all(projectId, titleLcValue, pageId) as PageRow[];
+    // hasBackLinksOrIcons は、アイコン記法だけの参照も数える。
+    const hasBackLinks = this.#db
+      .prepare(
+        `SELECT 1 FROM pages p JOIN links l ON l.source_page_id = p.id
+         WHERE l.project_id = ? AND l.target_title_lc = ? AND p.id != ? AND p.deleted = 0 LIMIT 1`,
+      )
+      .get(projectId, titleLcValue, pageId) !== undefined;
 
     const oneHop = new Map<string, PageRow>();
     for (const row of [...forward, ...back]) oneHop.set(row.id, row);
@@ -844,7 +857,7 @@ export class SqliteStorage implements Storage {
       const rows = this.#db
         .prepare(
           `SELECT p.*, l.target_title_lc AS shared FROM pages p JOIN links l ON l.source_page_id = p.id
-           WHERE l.project_id = ? AND l.target_title_lc IN (${placeholders}) AND p.deleted = 0`,
+           WHERE l.project_id = ? AND l.target_title_lc IN (${placeholders}) AND l.icon_only = 0 AND p.deleted = 0`,
         )
         .all(projectId, ...targets) as (PageRow & { shared: string })[];
       const byPage = new Map<string, { row: PageRow; shared: string[] }>();
@@ -862,7 +875,7 @@ export class SqliteStorage implements Storage {
     return {
       links1hop,
       links2hop,
-      hasBackLinks: back.length > 0,
+      hasBackLinks,
       linked: this.#linkedCount(projectId, titleLcValue),
     };
   }
@@ -872,7 +885,7 @@ export class SqliteStorage implements Storage {
     const rows = this.#db
       .prepare('SELECT * FROM pages WHERE project_id = ? AND deleted = 0 ORDER BY updated DESC, id')
       .all(projectId) as PageRow[];
-    const linksStmt = this.#db.prepare('SELECT target_title FROM links WHERE source_page_id = ?');
+    const linksStmt = this.#db.prepare('SELECT target_title FROM links WHERE source_page_id = ? AND icon_only = 0');
     return rows.map((r) => ({
       id: r.id,
       title: r.title,

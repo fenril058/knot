@@ -17,9 +17,16 @@ void test('行 permalink の行 ID を除いてページ名にする', () => {
   assert.deepEqual(linkTargets.map((t) => t.titleLc), ['テロメア'.toLowerCase()]);
 });
 
-void test('アイコン記法はそのページへのリンクになる', () => {
-  const { linkTargets } = extractRefs('タイトル\n[alice.icon]');
-  assert.deepEqual(linkTargets.map((t) => t.titleLc), ['alice']);
+void test('アイコン記法の参照は iconTargets に入り、リンク先（linkTargets）には入らない（#279）', () => {
+  const { linkTargets, iconTargets } = extractRefs('タイトル\n[alice.icon]');
+  assert.deepEqual(linkTargets, []);
+  assert.deepEqual(iconTargets, [{ title: 'alice', titleLc: 'alice' }]);
+});
+
+void test('同じページへのリンクとアイコン記法の両方があれば、リンク先にだけ入る', () => {
+  const { linkTargets, iconTargets } = extractRefs('タイトル\n[Alice.icon] と [alice]');
+  assert.deepEqual(linkTargets, [{ title: 'alice', titleLc: 'alice' }]);
+  assert.deepEqual(iconTargets, []);
 });
 
 void test('外部 URL・他プロジェクトリンク・コードブロックはリンク対象外', () => {
@@ -84,7 +91,7 @@ void test('linkTargets は原文タイトルと lc 形の組を返す', () => {
   ]);
 });
 
-void test('アイコンの繰り返し記法は、そのページへのリンク 1 つになる', () => {
-  const { linkTargets } = extractRefs('タイトル\n[alice.icon*3]');
-  assert.deepEqual(linkTargets.map((t) => t.titleLc), ['alice']);
+void test('アイコンの繰り返し記法は、そのページへの参照 1 つになる', () => {
+  const { iconTargets } = extractRefs('タイトル\n[alice.icon*3]');
+  assert.deepEqual(iconTargets.map((t) => t.titleLc), ['alice']);
 });
