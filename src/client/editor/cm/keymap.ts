@@ -1,4 +1,4 @@
-import { EditorSelection, type ChangeSpec, type Text } from '@codemirror/state';
+import { EditorSelection, type ChangeSpec, type EditorState, type SelectionRange, type Text, type TransactionSpec } from '@codemirror/state';
 import type { KeyBinding } from '@codemirror/view';
 import { indentLine, dedentLine } from '../indent.ts';
 import {
@@ -57,7 +57,7 @@ const wrapStrong: KeyBinding['run'] = (view) => {
   return true;
 };
 
-// 主選択が含む行の範囲（0 始まり）。複数行の選択が次の行の行頭で終わるときは、その行を含めない。
+// 選択が含む行の範囲（0 始まり）。複数行の選択が次の行の行頭で終わるときは、その行を含めない。
 function selectedLineRange(doc: Text, from: number, to: number): LineRange {
   const first = doc.lineAt(from).number - 1;
   const endLine = doc.lineAt(to);
@@ -76,43 +76,71 @@ function mapPosition(doc: Text, edit: OutlineEdit, starts: readonly number[], po
   return (starts[target] ?? 0) + column;
 }
 
-// outline.ts の行の操作を、変わった行だけを置き換える 1 つの transaction にする。選択は、行の移動先へ
-// 同じ桁で写す。どの場合もキーを消費する。操作できないとき（タイトル行など）に CodeMirror の既定の
-// 割り当て（行の入れ替えなど）へ落ちると、タイトル行を動かしてしまう。
+// 選択を、行の移動先へ同じ桁で写す。主選択が次の行の行頭で終わるとき（行全体を選んだとき）、その端は操作した
+// 最後の行の次の行頭へ写す。次の行は操作の対象ではないので、その行の移動先へ写すと別の行を選んでしまう。
+function mapRange(
+  doc: Text, edit: OutlineEdit, starts: readonly number[], range: SelectionRange, lineRange: LineRange | undefined,
+): SelectionRange {
+  const map = (position: number): number => {
+    if (lineRange !== undefined && position === range.to && range.to > range.from && doc.lineAt(position).number - 1 > lineRange.last) {
+      const target = edit.lineMap[lineRange.last] ?? lineRange.last;
+      return (starts[target] ?? 0) + (edit.lines[target]?.length ?? 0) + 1;
+    }
+    return mapPosition(doc, edit, starts, position);
+  };
+  return EditorSelection.range(map(range.anchor), map(range.head));
+}
+
+// outline.ts の行の操作を、変わった行だけを置き換える 1 つの transaction にする。操作するのは主選択の行で、
+// ほかの選択は消さずに、それぞれの行の移動先へ写す。本文が変わらない操作（同じ字の行どうしの入れ替え）でも
+// 選択は動かす。操作できないとき（タイトル行など）は null。
+export function outlineTransaction(
+  state: EditorState,
+  operation: (lines: readonly string[], range: LineRange) => OutlineEdit | null,
+  userEvent: string,
+): TransactionSpec | null {
+  const { doc, selection } = state;
+  const main = selection.main;
+  const lines = Array.from(doc.iterLines());
+  const lineRange = selectedLineRange(doc, main.from, main.to);
+  const edit = operation(lines, lineRange);
+  if (edit === null) return null;
+  const starts: number[] = [];
+  let offset = 0;
+  for (const text of edit.lines) {
+    starts.push(offset);
+    offset += text.length + 1;
+  }
+  const mapped = EditorSelection.create(
+    selection.ranges.map((range, index) => mapRange(doc, edit, starts, range, index === selection.mainIndex ? lineRange : undefined)),
+    selection.mainIndex,
+  );
+  let firstChanged = 0;
+  while (firstChanged < lines.length && lines[firstChanged] === edit.lines[firstChanged]) firstChanged++;
+  if (firstChanged === lines.length) return { selection: mapped, scrollIntoView: true, userEvent };
+  let lastChanged = lines.length - 1;
+  while (lastChanged > firstChanged && lines[lastChanged] === edit.lines[lastChanged]) lastChanged--;
+  return {
+    changes: {
+      from: doc.line(firstChanged + 1).from,
+      to: doc.line(lastChanged + 1).to,
+      insert: edit.lines.slice(firstChanged, lastChanged + 1).join('\n'),
+    },
+    selection: mapped,
+    scrollIntoView: true,
+    userEvent,
+  };
+}
+
+// どの場合もキーを消費する。操作できないとき（タイトル行など）に CodeMirror の既定の割り当て（行の入れ替えなど）へ
+// 落ちると、タイトル行を動かしてしまう。
 function outlineCommand(
   operation: (lines: readonly string[], range: LineRange) => OutlineEdit | null,
   userEvent: string,
 ): KeyBinding['run'] {
   return (view) => {
-    const { doc, selection } = view.state;
-    const main = selection.main;
-    const lines = Array.from(doc.iterLines());
-    const edit = operation(lines, selectedLineRange(doc, main.from, main.to));
-    if (edit === null) return true;
-    let firstChanged = 0;
-    while (firstChanged < lines.length && lines[firstChanged] === edit.lines[firstChanged]) firstChanged++;
-    if (firstChanged === lines.length) return true;
-    let lastChanged = lines.length - 1;
-    while (lastChanged > firstChanged && lines[lastChanged] === edit.lines[lastChanged]) lastChanged--;
-    const starts: number[] = [];
-    let offset = 0;
-    for (const text of edit.lines) {
-      starts.push(offset);
-      offset += text.length + 1;
-    }
-    view.dispatch({
-      changes: {
-        from: doc.line(firstChanged + 1).from,
-        to: doc.line(lastChanged + 1).to,
-        insert: edit.lines.slice(firstChanged, lastChanged + 1).join('\n'),
-      },
-      selection: EditorSelection.range(
-        mapPosition(doc, edit, starts, main.anchor),
-        mapPosition(doc, edit, starts, main.head),
-      ),
-      scrollIntoView: true,
-      userEvent,
-    });
+    const transaction = outlineTransaction(view.state, operation, userEvent);
+    if (transaction !== null) view.dispatch(transaction);
     return true;
   };
 }
