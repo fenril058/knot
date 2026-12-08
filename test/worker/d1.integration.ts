@@ -15,6 +15,7 @@ import {
 import { createCloudflareApp } from '../../src/worker/app.ts';
 import { makeStorage } from '../helpers/storage.ts';
 import { assertRenameConflictContract } from '../helpers/renameContract.ts';
+import { assertIconReferenceContract } from '../helpers/iconReferenceContract.ts';
 
 const access = {
   issuer: 'https://knot-test.cloudflareaccess.com',
@@ -88,11 +89,12 @@ async function seedReadFixture(db: D1Binding): Promise<void> {
       'INSERT INTO commits (id, page_id, base_version, version, actor_id, created, ops, ops_hash) VALUES (?, ?, 0, 1, ?, 100, ?, ?)',
     ).bind(`commit-${pageId}`, pageId, 'author-1', '[]', `hash-${pageId}`));
   }
+  const insertLink = 'INSERT INTO links (project_id, source_page_id, target_title_lc, target_title) VALUES (?, ?, ?, ?)';
   statements.push(
-    db.prepare('INSERT INTO links VALUES (?, ?, ?, ?)').bind('project-1', 'home', 'forward', 'Forward'),
-    db.prepare('INSERT INTO links VALUES (?, ?, ?, ?)').bind('project-1', 'home', 'shared_topic', 'Shared Topic'),
-    db.prepare('INSERT INTO links VALUES (?, ?, ?, ?)').bind('project-1', 'back', 'home', 'Home'),
-    db.prepare('INSERT INTO links VALUES (?, ?, ?, ?)').bind('project-1', 'sibling', 'shared_topic', 'Shared Topic'),
+    db.prepare(insertLink).bind('project-1', 'home', 'forward', 'Forward'),
+    db.prepare(insertLink).bind('project-1', 'home', 'shared_topic', 'Shared Topic'),
+    db.prepare(insertLink).bind('project-1', 'back', 'home', 'Home'),
+    db.prepare(insertLink).bind('project-1', 'sibling', 'shared_topic', 'Shared Topic'),
   );
   await db.batch(statements);
 }
@@ -136,7 +138,7 @@ function seedSqliteReadFixture(db: DatabaseSync): void {
     ['project-1', 'back', 'home', 'Home'],
     ['project-1', 'sibling', 'shared_topic', 'Shared Topic'],
   ] as const) {
-    db.prepare('INSERT INTO links VALUES (?, ?, ?, ?)').run(...link);
+    db.prepare('INSERT INTO links (project_id, source_page_id, target_title_lc, target_title) VALUES (?, ?, ?, ?)').run(...link);
   }
 }
 
@@ -259,7 +261,7 @@ async function seedManyLinkedPages(db: D1Binding, count: number): Promise<void> 
       db.prepare(
         'INSERT INTO lines (id, page_id, ord, text, created, updated, updated_version, actor_id) VALUES (?, ?, 0, ?, 1, 1, 1, ?)',
       ).bind(`${id}-title`, id, `${title} shared`, 'author-1'),
-      db.prepare('INSERT INTO links VALUES (?, ?, ?, ?)')
+      db.prepare('INSERT INTO links (project_id, source_page_id, target_title_lc, target_title) VALUES (?, ?, ?, ?)')
         .bind('project-1', 'home', `target_${index}`, title),
     );
   }
@@ -312,6 +314,7 @@ void test('D1 migrations are forward-only, repeatable, and upgrade a partially m
       '0004_page_mutation_guard.sql',
       '0005_page_mutation_revisions.sql',
       '0006_page_mutation_payload.sql',
+      '0007_links_icon_only.sql',
     ]);
     await server.getWorker().applyD1Migrations('DB');
     const reapplied = await db.prepare('SELECT name FROM d1_migrations ORDER BY id').all<{ name: string }>();
@@ -352,6 +355,7 @@ void test('D1 migrations are forward-only, repeatable, and upgrade a partially m
       '0004_page_mutation_guard.sql',
       '0005_page_mutation_revisions.sql',
       '0006_page_mutation_payload.sql',
+      '0007_links_icon_only.sql',
     ]);
     assert.notEqual(await partialDb.prepare("SELECT name FROM sqlite_master WHERE name = 'pages'").first(), null);
   } finally {
@@ -393,7 +397,7 @@ void test('documented smoke cleanup removes a project and its dependent rows', a
       "INSERT INTO lines VALUES ('line', 'page', 0, 'Page', 1, 1, 1, 'actor')",
       "INSERT INTO commits VALUES ('commit', 'page', 0, 1, 'actor', 1, '[]', 'hash')",
       "INSERT INTO title_history VALUES ('page', 'Old', 'old', 1, 2)",
-      "INSERT INTO links VALUES ('project', 'page', 'page', 'Page')",
+      "INSERT INTO links (project_id, source_page_id, target_title_lc, target_title) VALUES ('project', 'page', 'page', 'Page')",
       "INSERT INTO page_visits VALUES ('account', 'page', 1, 1, 1)",
       "INSERT INTO pages_fts (page_id, project_id, content) VALUES ('page', 'project', 'Page')",
       "INSERT INTO page_mutation_revisions VALUES ('project', 1)",
@@ -777,6 +781,15 @@ void test('D1 rename updates the target and every backlink atomically', async ()
     ]);
     assert.equal(await tableCount(db, 'links', 'WHERE target_title_lc = ?', 'old'), 0);
     assert.equal(await tableCount(db, 'links', 'WHERE target_title_lc = ?', 'new'), 1);
+  } finally {
+    await server.close();
+  }
+});
+
+void test('D1 counts icon-only references only for back links and rename (#279)', async () => {
+  const { server, db } = await testDatabase();
+  try {
+    await assertIconReferenceContract(await seedMutationProject(db), 'project-1');
   } finally {
     await server.close();
   }
@@ -1239,7 +1252,7 @@ void test('D1 rename rejects an oversized atomic payload without partial mutatio
         db.prepare(
           'INSERT INTO commits (id, page_id, base_version, version, actor_id, created, ops, ops_hash) VALUES (?, ?, 0, 1, ?, 100, ?, ?)',
         ).bind(`${pageId}-commit`, pageId, 'actor-1', '[]', `${pageId}-hash`),
-        db.prepare('INSERT INTO links VALUES (?, ?, ?, ?)').bind('project-1', pageId, 'old', 'Old'),
+        db.prepare('INSERT INTO links (project_id, source_page_id, target_title_lc, target_title) VALUES (?, ?, ?, ?)').bind('project-1', pageId, 'old', 'Old'),
       ]);
     }
     const preflightDb: D1Binding = {

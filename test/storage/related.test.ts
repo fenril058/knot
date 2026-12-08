@@ -2,8 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeStorage } from '../helpers/storage.ts';
 import { seedPage } from '../helpers/pages.ts';
+import { assertIconReferenceContract } from '../helpers/iconReferenceContract.ts';
 
 const now = 1700000000;
+
+void test('アイコン記法だけの参照は関連ページ・被リンク数・links に数えず、hasBackLinks とリネームには数える（#279）', async () => {
+  const { storage } = makeStorage();
+  const project = await storage.ensureProject('proj', now);
+  await assertIconReferenceContract(storage, project.id);
+});
 
 void test('getRelatedPages: 1-hop は前方リンク先と逆リンク元', async () => {
   const { storage } = makeStorage();

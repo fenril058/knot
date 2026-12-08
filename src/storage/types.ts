@@ -260,12 +260,11 @@ export interface Storage extends AttachmentRepository {
    * 1hop の linksLc はそのページ自身の前方リンク lc。
    * links1hop と links2hop は updated の降順、同値なら id の昇順。
    * ページの無いタイトルでは pageId に '' を渡す。本文のリンクが無いので、そのタイトルへリンクしているページだけを返す。
-   * hasBackLinks: extractRefs は [X.icon] もリンクとして links に記録するため、
-   * これは「逆リンクまたはアイコン参照の有無」に一致し、応答フィールド
-   * hasBackLinksOrIcons の意味をそのまま満たす。
+   * リンク・linksLc・linked には、アイコン記法（[X.icon]）だけの参照を数えない（#279）。
+   * hasBackLinks: 逆リンクまたはアイコン記法の参照の有無。応答フィールド hasBackLinksOrIcons の意味。
    */
   getRelatedPages(projectId: string, pageId: string, titleLcValue: string): Promise<RelatedPages>;
-  /** 全ページのタイトルと前方リンク（原文タイトル）。search/titles と 2-hop・補完のデータ源 */
+  /** 全ページのタイトルと前方リンク（原文タイトル、アイコン記法だけの参照を除く）。search/titles と 2-hop・補完のデータ源 */
   listPageTitles(projectId: string): Promise<TitleEntry[]>;
   /** HTML レンダリング用の既知ページ。前方リンクを取得せず単一クエリで返す。 */
   listKnownPages(projectId: string): Promise<{ titleLc: string; title: string; image: string | null }[]>;
