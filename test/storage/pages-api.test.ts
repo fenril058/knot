@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { makeStorage } from '../helpers/storage.ts';
 import { seedPage } from '../helpers/pages.ts';
 import { ulid } from '../../src/core/id.ts';
+import { pinValue } from '../../src/core/pin.ts';
 
 const now = 1700000000;
 
@@ -57,7 +58,7 @@ void test('pinnedFirst 未指定/false なら sort の順序をそのまま維�
   await seedPage(storage, project.id, 'Old Pinned', ['x'], now);
   await seedPage(storage, project.id, 'New Unpinned', ['x'], now + 10);
   const pinnedId = (await storage.getPageByTitle(project.id, 'old_pinned'))!.id;
-  await storage.setPinned(pinnedId, true);
+  await storage.setPinned(pinnedId, pinValue(now));
   const withoutFlag = await storage.listPageSummaries(project.id, { skip: 0, limit: 10, sort: 'updated' });
   assert.deepEqual(withoutFlag.pages.map((p) => p.title), ['New Unpinned', 'Old Pinned']);
   const withFalse = await storage.listPageSummaries(project.id, { skip: 0, limit: 10, sort: 'updated', pinnedFirst: false });
@@ -70,7 +71,7 @@ void test('pinnedFirst: ピン留めページが sort に関わらず先頭に�
   await seedPage(storage, project.id, 'Old Pinned', ['x'], now);
   await seedPage(storage, project.id, 'New Unpinned', ['x'], now + 10);
   const pinnedId = (await storage.getPageByTitle(project.id, 'old_pinned'))!.id;
-  await storage.setPinned(pinnedId, true);
+  await storage.setPinned(pinnedId, pinValue(now));
   const { pages } = await storage.listPageSummaries(project.id, { skip: 0, limit: 10, sort: 'updated', pinnedFirst: true });
   assert.equal(pages[0]!.title, 'Old Pinned');
   assert.equal(pages[1]!.title, 'New Unpinned');

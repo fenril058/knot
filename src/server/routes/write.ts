@@ -3,6 +3,7 @@ import type { Context } from 'hono';
 import { ulid } from '../../core/id.ts';
 import { applyOps } from '../../core/apply.ts';
 import { OpsError, type LineOp } from '../../core/ops.ts';
+import { pinValue } from '../../core/pin.ts';
 import { titleLc } from '../../core/title.ts';
 import { BadCommitError, StorageError, UnknownPageError, type CommitResult } from '../../storage/types.ts';
 import type { ApplicationDeps } from '../application.ts';
@@ -96,7 +97,9 @@ export function registerWriteRoutes(app: Hono<ApiEnv>, deps: ApplicationDeps): v
     }
     const page = await storage.getPageById(body.pageId);
     if (page === null || page.projectId !== project.id || page.deleted) return jsonError(c, 404, 'not_found');
-    await storage.setPinned(page.id, body.pinned);
+    // ピン留め済みのページをもう一度ピン留めしても、ピン留めした時刻（並びの位置）は変えない。
+    if (!body.pinned) await storage.setPinned(page.id, 0);
+    else if (page.pinned === 0) await storage.setPinned(page.id, pinValue(now()));
     return c.json({ pinned: body.pinned });
   });
 

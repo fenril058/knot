@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { createTestHarness } from 'wrangler';
 import { generateKeyPair, SignJWT, type JWTVerifyGetKey } from 'jose';
+import { pinValue } from '../../src/core/pin.ts';
 import { parseSearchQuery } from '../../src/core/searchQuery.ts';
 import { D1Storage, type D1Binding } from '../../src/storage/d1.ts';
 import {
@@ -1051,7 +1052,7 @@ void test('D1 rename does not overwrite pinned state changed after its backlink 
             const rows = await current.all<T>();
             if (!intercepted) {
               intercepted = true;
-              await storage.setPinned('source', true);
+              await storage.setPinned('source', pinValue(1_700_000_000));
             }
             return rows;
           },
@@ -1067,7 +1068,7 @@ void test('D1 rename does not overwrite pinned state changed after its backlink 
       rewriteLinks: true, actorId: 'actor-1', now: 200,
     })).kind, 'applied');
     const source = await storage.getPageById('source');
-    assert.equal(source?.pinned, 1);
+    assert.equal(source?.pinned, pinValue(1_700_000_000));
     assert.equal(source?.version, 2);
     assert.equal(source?.lines[1]?.text, 'see [New]');
   } finally {
