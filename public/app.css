@@ -410,7 +410,7 @@ span.telomere { cursor: auto; }
 .settings form { display: grid; gap: 0.5rem; max-width: 36rem; }
 .settings h2 { margin-bottom: 0; }
 .settings label { font-weight: bold; margin-top: 0.75rem; }
-.settings input, .settings textarea { box-sizing: border-box; font: inherit; font-family: ui-monospace, monospace; min-height: 2.75rem; padding: 0.5rem; width: 100%; }
+.settings textarea { box-sizing: border-box; font: inherit; font-family: ui-monospace, monospace; min-height: 2.75rem; padding: 0.5rem; width: 100%; }
 .settings form p, .settings ol { margin: 0; }
 .settings table { border-collapse: collapse; margin-block: 0.5rem; }
 .settings th, .settings td { border: 1px solid #ddd; padding: 0.25rem 0.5rem; text-align: left; }
