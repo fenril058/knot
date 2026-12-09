@@ -6,6 +6,7 @@ export function projectIndexPage(projects: Project[]): Html {
   return layout('プロジェクト一覧', html`
 <main>
 <h1>プロジェクト一覧</h1>
+<p><a href="/settings">設定</a></p>
 <section class="create-project" aria-labelledby="create-project-heading">
 <h2 id="create-project-heading">新しいプロジェクト</h2>
 <form id="create-project-form">

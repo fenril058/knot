@@ -24,6 +24,8 @@ import { doubleClickWordSelection, wordRange } from './cm/wordSelection.ts';
 import { syntaxHighlighting } from './cm/decorations.ts';
 import { editorKeymap } from './cm/keymap.ts';
 import { mobileToolbar } from './cm/mobileToolbar.ts';
+import { timestamp } from './cm/timestamp.ts';
+import { loadDateSettings } from '../dateSettings.ts';
 import { editStartPosition, imageSizeKey, keepCursorLineHeight, lineWysiwyg, type ImageSize } from './cm/lineWysiwyg.ts';
 import { pasteHandlers } from './cm/paste.ts';
 import { refreshTelomereGutter, telomereGutter } from './cm/telomere.ts';
@@ -797,6 +799,8 @@ async function start(initialTarget?: InitialEditTarget): Promise<void> {
       historyExtension(),
       lineWysiwyg({ project, allowedImageHosts, allowedMediaHosts, knownPages, imageSizes, cspNonce }),
       doubleClickWordSelection,
+      // 押すたびに設定を読むので、設定の画面で変えた書式は再読み込みしなくても効く。
+      timestamp({ formats: () => loadDateSettings().timestampFormats }),
       // blur は defaultKeymap より後ろに置く。補完の Escape は Prec.highest で先に処理され、
       // 選択の simplifySelection も先に試されて、どちらも該当しないときだけ抜ける。
       keymap.of([

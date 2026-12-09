@@ -13,6 +13,7 @@ void test('GET /: 認証済みユーザーにプロジェクト一覧とリン�
 
   assert.equal(res.status, 200);
   assert.match(body, /<h1>プロジェクト一覧<\/h1>/);
+  assert.match(body, /<a href="\/settings">設定<\/a>/);
   assert.match(body, /href="\/alpha"/);
   assert.match(body, /href="\/zeta"/);
   assert.ok(body.indexOf('/alpha') < body.indexOf('/zeta'));
