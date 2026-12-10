@@ -941,8 +941,8 @@ export class SqliteStorage implements Storage {
     return rows.map((row) => ({ titleLc: row.title_lc, title: row.title, image: row.image }));
   }
 
-  async setPinned(pageId: string, pinned: boolean): Promise<void> {
-    this.#db.prepare('UPDATE pages SET pinned = ? WHERE id = ?').run(pinned ? 1 : 0, pageId);
+  async setPinned(pageId: string, pin: number): Promise<void> {
+    this.#db.prepare('UPDATE pages SET pinned = ? WHERE id = ? AND (? = 0 OR pinned = 0)').run(pin, pageId, pin);
   }
 
   async getVisit(accountId: string, pageId: string): Promise<Visit | null> {

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { serve } from '@hono/node-server';
 import { ulid } from '../src/core/id.ts';
+import { pinValue } from '../src/core/pin.ts';
 import { createApp } from '../src/server/app.ts';
 import { defaultConfig } from '../src/server/config.ts';
 import { hashPassword } from '../src/server/password.ts';
@@ -99,7 +100,7 @@ async function seedPage(projectId: string, lines: string[], at: number): Promise
 const pinnedProject = await storage.ensureProject('e2e-pinned', now);
 for (const [title, pinned] of [['pinned card', true], ['plain card', false]] as const) {
   const pageId = await seedPage(pinnedProject.id, [title, `${title} の説明`], now);
-  if (pinned) await storage.setPinned(pageId, true);
+  if (pinned) await storage.setPinned(pageId, pinValue(now));
 }
 
 // 関連ページの並び替えと絞り込みの e2e（e2e/related.spec.ts と e2e/mobile.spec.ts）が使うページ。

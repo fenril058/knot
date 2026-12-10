@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loginAs, makeServer } from '../helpers/server.ts';
 import { seedPage } from '../helpers/pages.ts';
+import { pinValue } from '../../src/core/pin.ts';
 
 void test('GET /:project: ピン留めが先頭、以降は更新順、カードにタイトル・冒頭行が出る', async () => {
   const s = await makeServer();
@@ -9,7 +10,7 @@ void test('GET /:project: ピン留めが先頭、以降は更新順、カード
   const project = await s.storage.ensureProject('proj', s.clock.t);
   const pinnedPageId = await seedPage(s.storage, project.id, 'Old', ['first line'], s.clock.t);
   await seedPage(s.storage, project.id, 'New', ['other line'], s.clock.t + 10);
-  await s.storage.setPinned(pinnedPageId, true);
+  await s.storage.setPinned(pinnedPageId, pinValue(s.clock.t));
 
   const res = await s.request('/proj', {}, cookie);
 

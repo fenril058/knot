@@ -3,6 +3,7 @@ import type { Context } from 'hono';
 import { ulid } from '../../core/id.ts';
 import { applyOps } from '../../core/apply.ts';
 import { OpsError, type LineOp } from '../../core/ops.ts';
+import { pinValue } from '../../core/pin.ts';
 import { titleLc } from '../../core/title.ts';
 import { BadCommitError, StorageError, UnknownPageError, type CommitResult } from '../../storage/types.ts';
 import type { ApplicationDeps } from '../application.ts';
@@ -82,6 +83,23 @@ export function registerWriteRoutes(app: Hono<ApiEnv>, deps: ApplicationDeps): v
       if (e instanceof BadCommitError) return jsonError(c, 404, 'not_found');
       throw e;
     }
+  });
+
+  // ピン留め（#378）。プロジェクトのページ一覧は、ピン留めしたページを先頭に並べる。ページの本文と版は
+  // 変えない。title は route 形状と percent-encoding の検証にだけ使い、対象は body の pageId で識別する。
+  app.post('/api/knot/pages/:project/:title/pin', async (c) => {
+    const project = await resolveProject(storage, c);
+    if (!project) return jsonError(c, 404, 'not_found');
+    if (safeDecode(c.req.param('title')) === null) return jsonError(c, 404, 'not_found');
+    const body = await readJson(c);
+    if (!body || typeof body.pageId !== 'string' || body.pageId === '' || typeof body.pinned !== 'boolean') {
+      return jsonError(c, 400, 'bad_request', { message: 'pageId and pinned required' });
+    }
+    const page = await storage.getPageById(body.pageId);
+    if (page === null || page.projectId !== project.id || page.deleted) return jsonError(c, 404, 'not_found');
+    // ピン留め済みのページをもう一度ピン留めしても、ピン留めした時刻（並びの位置）は変えない（setPinned が守る）。
+    await storage.setPinned(page.id, body.pinned ? pinValue(now()) : 0);
+    return c.json({ pinned: body.pinned });
   });
 
   app.post('/api/knot/pages/:project/:title/rename', async (c) => {
