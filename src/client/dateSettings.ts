@@ -5,8 +5,9 @@ export type DateSettings = {
   timestampFormats: string[];
 };
 
+// Cosense の既定と同じ組み合わせ（日付、月へのリンクを付けた日付、日時）を、ISO 8601 の区切りで書く。
 export const DEFAULT_DATE_SETTINGS: DateSettings = {
-  timestampFormats: ['YYYY-MM-DD', 'YYYY-MM-DD HH:mm', 'HH:mm'],
+  timestampFormats: ['YYYY-MM-DD', '[[]YYYY-MM[]]-DD', 'YYYY-MM-DD HH:mm'],
 };
 
 const DATE_SETTINGS_KEY = 'knot:date-settings';
