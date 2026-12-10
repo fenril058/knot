@@ -128,11 +128,30 @@ form.addEventListener('focusout', (event) => {
 // JavaScript が無いときは検索の結果ページへのリンクなので、ここで button として振る舞わせる。
 toggle?.setAttribute('role', 'button');
 toggle?.setAttribute('aria-expanded', String(nav.classList.contains('search-open')));
+
+function setSearchOpen(open: boolean): void {
+  nav.classList.toggle('search-open', open);
+  toggle?.setAttribute('aria-expanded', String(open));
+}
+
 toggle?.addEventListener('click', (event) => {
   event.preventDefault();
   const open = !nav.classList.contains('search-open');
-  nav.classList.toggle('search-open', open);
-  toggle.setAttribute('aria-expanded', String(open));
+  setSearchOpen(open);
   if (open) input.focus();
   else leaveSearch();
+});
+
+// Cosense のヘルプ「ショートカットキー」の ctrl(cmd) + g「search form にフォーカス」（#374）。
+// 編集中の本文からも移る。767px 以下で検索欄をたたんでいるときは、開いてから移る（たたんだ検索欄は描かれず、
+// focus を受けられない）。ページ操作などの modal なダイアログを開いている間は、focus をダイアログの後ろへ
+// 移さない（エディタの ctrl + e と同じ）。
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'g' || event.altKey || event.shiftKey || event.isComposing) return;
+  if (!event.ctrlKey && !event.metaKey) return;
+  if (document.querySelector('dialog[open]') !== null) return;
+  event.preventDefault();
+  if (toggle !== null && getComputedStyle(toggle).display !== 'none') setSearchOpen(true);
+  input.focus();
+  input.select();
 });

@@ -25,9 +25,11 @@ const accountNames = [
   'e2e',
   'project-e2e',
   'recovery-e2e',
+  'conflict-e2e',
   'direct-edit-e2e',
   'keyboard-e2e',
   'title-e2e',
+  'new-page-conflict-e2e',
   'wrap-e2e',
   'parity-e2e',
   'quote-e2e',
@@ -45,6 +47,7 @@ const accountNames = [
   'telomere-e2e',
   'telomere-edit-e2e',
   'telomere-mobile-e2e',
+  'history-e2e',
   'active-line-e2e',
   'caret-e2e',
   'caret-mobile-e2e',
@@ -58,9 +61,11 @@ const accountNames = [
   'related-mobile-e2e',
   'bar-e2e',
   'covered-mobile-e2e',
+  'toolbar-mobile-e2e',
   'image-e2e',
   'image-mobile-e2e',
   'date-e2e',
+  'outline-e2e',
 ];
 for (const name of accountNames) {
   await storage.addAccount(

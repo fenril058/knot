@@ -446,7 +446,28 @@ dialog form { display: grid; gap: 1rem; }
 .image-modal-link { display: block; }
 .image-modal-image { background-color: #fff; display: block; max-width: 100%; }
 .dialog-actions { display: flex; gap: 0.5rem; justify-content: flex-end; }
+/* ページの履歴（#383）。版をたどるスライダーと、その版の本文。その版で挿入・更新した行に色を付ける。 */
+.history-dialog { max-width: min(48rem, calc(100% - 2rem)); width: 100%; }
+.history-controls { display: grid; gap: 0.25rem; }
+.history-controls input { width: 100%; }
+.history-meta, .history-note { color: #666; font-size: 0.875rem; margin: 0; }
+.history-lines { border: 1px solid #ddd; border-radius: 4px; font-size: 0.875rem; line-height: 1.6;
+  list-style: none; margin: 0; max-height: 55vh; overflow: auto; padding: 0.5rem 0.75rem; }
+.history-lines li { min-height: 1.6em; overflow-wrap: anywhere; white-space: pre-wrap; }
+.history-lines li:first-child { font-weight: bold; }
+.history-lines .history-changed { background: rgb(234 218 74 / 35%); }
+.history-lines .history-removed { background: rgb(253 115 115 / 15%); color: #888; }
+.history-lines li:first-child.history-removed { font-weight: normal; }
 .danger { color: #c0392b; }
+/* スマートフォンの編集のボタンの帯（#385）。software keyboard の上に出す位置は、visual viewport に合わせて
+   JavaScript が transform で決める。 */
+.mobile-toolbar { background: #f2f2f3; border-top: 1px solid #ccc; bottom: 0; box-sizing: border-box; display: flex;
+  left: 0; padding: 4px max(4px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left));
+  position: fixed; right: 0; z-index: 30; }
+.mobile-toolbar[hidden] { display: none; }
+.mobile-toolbar button { background: none; border: 0; border-radius: 6px; color: #333; flex: 1 1 0; font-size: 18px;
+  min-height: 40px; padding: 0; touch-action: manipulation; }
+.mobile-toolbar button:active { background: rgb(0 0 0 / 8%); }
 
 /* 本文の字と行送り。行送りは両方の表示で同じ数値に固定する。line-height: normal のままだと、
    閲覧表示の .line-row（flex container）と CodeMirror の .cm-line で端数が違い、行ごとに

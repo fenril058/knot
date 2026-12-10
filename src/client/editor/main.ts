@@ -25,6 +25,7 @@ import { syntaxHighlighting } from './cm/decorations.ts';
 import { editorKeymap } from './cm/keymap.ts';
 import { timestamp } from './cm/timestamp.ts';
 import { loadDateSettings } from '../dateSettings.ts';
+import { mobileToolbar } from './cm/mobileToolbar.ts';
 import { editStartPosition, imageSizeKey, keepCursorLineHeight, lineWysiwyg, type ImageSize } from './cm/lineWysiwyg.ts';
 import { pasteHandlers } from './cm/paste.ts';
 import { refreshTelomereGutter, telomereGutter } from './cm/telomere.ts';
@@ -328,8 +329,10 @@ function renderConflicts(conflicts: readonly RebaseConflict[]): void {
   resolveConflictButton.disabled = false;
   conflictPanel.hidden = false;
   statusMessage = `${conflicts.length} 行の競合があるため、自動保存を停止しました`;
+  // focus は動かさない。競合は入力が止まって 500ms 後の自動保存で返るので、利用者は次の字を打ち始めて
+  // いることがあり、focus を競合の表示へ移すとその字はどこにも入らない（#193）。競合は #save-status の
+  // aria-live と、本文の上に出す競合の表示で知らせる。
   renderStatus();
-  conflictPanel.focus();
 }
 
 function clearConflictPanel(): void {
@@ -794,6 +797,7 @@ async function start(initialTarget?: InitialEditTarget): Promise<void> {
       EditorView.lineWrapping,
       // caret を画面へ入れるときと、drag で選びながら scroll するときに、固定した UI に隠れた部分を画面の外として扱う。
       EditorView.scrollMargins.of(() => ({ top: coveredTop() })),
+      mobileToolbar(),
       historyExtension(),
       lineWysiwyg({ project, allowedImageHosts, allowedMediaHosts, knownPages, imageSizes, cspNonce }),
       doubleClickWordSelection,
@@ -932,6 +936,10 @@ async function settleEdits(signal: AbortSignal): Promise<SettledPage> {
 answerSettleEdits((signal) => (editorRoot.classList.contains('editor-active') ? settleEdits(signal) : undefined));
 
 resolveConflictButton.addEventListener('click', () => {
+  // focus のあるボタンを disabled にすると、focus は <body> へ落ち、続けて打った字がどこにも入らない（#193）。
+  // ボタンに focus があるときは、先にエディタへ戻す。押したボタンに focus を移さないブラウザ（Safari）では
+  // 動かさない。
+  if (document.activeElement === resolveConflictButton) view.focus();
   resolveConflictButton.disabled = true;
   statusMessage = undefined;
   const effects = engine.resolveConflict();

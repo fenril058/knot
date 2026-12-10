@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import {
   activateEditor,
   deferred,
+  loginE2eAccount,
   loginProjectE2e,
   loginRecoveryE2e,
   replaceEditorDocument,
@@ -627,6 +628,93 @@ test('同一行の並行編集はリモート変更を undo せず、手元の�
     'edited during conflict',
   ]);
   await other.close();
+});
+
+// 競合は入力が止まって 500ms 後の自動保存で返るので、利用者は次の字を打ち始めていることがある。
+// 競合を知らせるときに focus をエディタから奪うと、その後に打った字はどこにも入らない（#193）。
+// 競合の解消で競合の表示を隠した後も、focus を <body> へ落とさずエディタへ戻す。
+test('競合を表示しても focus はエディタに残り、続けて打った字は本文に入る。解消した後もエディタで打ち続けられる', async ({ page }) => {
+  await loginE2eAccount(page, 'conflict-e2e');
+  const title = 'conflict-keeps-focus';
+  const created = await page.request.post(`/api/knot/pages/e2e/${title}/commits`, {
+    headers: { 'X-Knot-Client': 'e2e' },
+    data: {
+      commitId: 'conflict-keeps-focus-create',
+      baseVersion: 0,
+      ops: [
+        { type: 'insert', id: 'conflict-focus-title', after: '_head', text: title },
+        { type: 'insert', id: 'conflict-focus-body', after: 'conflict-focus-title', text: 'base' },
+      ],
+    },
+  });
+  expect(created.ok()).toBe(true);
+
+  const other = await page.context().newPage();
+  await Promise.all([page.goto(`/e2e/${title}`), other.goto(`/e2e/${title}`)]);
+  await Promise.all([activateEditor(page), activateEditor(other)]);
+  await replaceEditorLine(page, 1, 'server change');
+  await expect(page.locator('#save-status')).toHaveText('保存済み');
+
+  await replaceEditorLine(other, 1, 'local change');
+  await expect(other.locator('#edit-conflict')).toBeVisible();
+  await expect(other.locator('#editor-root .cm-content')).toBeFocused();
+  await other.keyboard.type(' XYZ');
+  await expect(other.locator('#editor-root .cm-line').nth(1)).toHaveText('local change XYZ');
+
+  await other.locator('#resolve-edit-conflict').click();
+  await expect(other.locator('#save-status')).toHaveText('保存済み');
+  await expect(other.locator('#edit-conflict')).toBeHidden();
+  await expect(other.locator('#editor-root .cm-content')).toBeFocused();
+  await other.keyboard.type('!');
+  await expect(other.locator('#editor-root .cm-line').nth(1)).toHaveText('local change XYZ!');
+  await other.close();
+});
+
+// 競合を知らせるときに focus を奪うと、IME の変換も打ち切られる。変換中だった字は本文に残り、そのあとの確定で
+// 確定した字がもう一度入っていた（#193）。OS の IME は再現できないので、Chromium の IME 入力（変換中の文字列と
+// 確定）を CDP で送る。
+test('IME の変換中に同じ行の競合が返っても、確定した字だけが本文に入る', async ({ page }) => {
+  await loginE2eAccount(page, 'conflict-e2e');
+  const title = 'conflict-during-ime';
+  const created = await page.request.post(`/api/knot/pages/e2e/${title}/commits`, {
+    headers: { 'X-Knot-Client': 'e2e' },
+    data: {
+      commitId: 'conflict-during-ime-create',
+      baseVersion: 0,
+      ops: [
+        { type: 'insert', id: 'conflict-ime-title', after: '_head', text: title },
+        { type: 'insert', id: 'conflict-ime-body', after: 'conflict-ime-title', text: 'base' },
+      ],
+    },
+  });
+  expect(created.ok()).toBe(true);
+  await page.goto(`/e2e/${title}`);
+  await activateEditor(page);
+  await page.locator('#editor-root .cm-line').nth(1).click();
+  await page.keyboard.press('End');
+  // 開いた後に、ほかの編集が同じ行を書き換える。この画面の次の保存は競合する。
+  const remote = await page.request.post(`/api/knot/pages/e2e/${title}/commits`, {
+    headers: { 'X-Knot-Client': 'e2e' },
+    data: {
+      commitId: 'conflict-during-ime-remote',
+      baseVersion: 1,
+      ops: [{ type: 'update', id: 'conflict-ime-body', text: 'remote' }],
+    },
+  });
+  expect(remote.ok()).toBe(true);
+
+  const cdp = await page.context().newCDPSession(page);
+  const conflict = page.waitForResponse((response) => response.url().includes(`/pages/e2e/${title}/commits`) && response.status() === 409);
+  for (const text of ['に', 'にほ']) {
+    await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+  }
+  // 変換を続けている間に、変換中の字を含む自動保存が競合して返る。
+  await conflict;
+  await expect(page.locator('#edit-conflict')).toBeVisible();
+  await cdp.send('Input.imeSetComposition', { text: 'にほん', selectionStart: 3, selectionEnd: 3 });
+  await cdp.send('Input.insertText', { text: '日本' });
+  await expect(page.locator('#editor-root .cm-line').nth(1)).toHaveText('base日本');
+  await expect(page.locator('#editor-root .cm-content')).toBeFocused();
 });
 
 test('異なる行の並行編集はカーソルと undo 履歴を維持して最新版へリベースする', async ({ page }) => {
