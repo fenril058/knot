@@ -460,6 +460,7 @@ dialog form { display: grid; gap: 1rem; }
 /* ページの履歴（#383）。版をたどるスライダーと、その版の本文。その版で挿入・更新した行に色を付ける。 */
 .history-dialog { max-width: min(48rem, calc(100% - 2rem)); width: 100%; }
 .history-controls { display: grid; gap: 0.25rem; }
+.history-controls[hidden] { display: none; }
 .history-controls input { width: 100%; }
 .history-meta, .history-note { color: #666; font-size: 0.875rem; margin: 0; }
 .history-lines { border: 1px solid #ddd; border-radius: 4px; font-size: 0.875rem; line-height: 1.6;
