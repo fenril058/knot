@@ -893,7 +893,7 @@ export class SqliteStorage implements Storage {
   }
 
   async setPinned(pageId: string, pin: number): Promise<void> {
-    this.#db.prepare('UPDATE pages SET pinned = ? WHERE id = ?').run(pin, pageId);
+    this.#db.prepare('UPDATE pages SET pinned = ? WHERE id = ? AND (? = 0 OR pinned = 0)').run(pin, pageId, pin);
   }
 
   async getVisit(accountId: string, pageId: string): Promise<Visit | null> {

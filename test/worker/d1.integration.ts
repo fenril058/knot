@@ -1076,6 +1076,25 @@ void test('D1 rename does not overwrite pinned state changed after its backlink 
   }
 });
 
+void test('D1 pinning an already pinned page keeps the first pin value', async () => {
+  const { server, db } = await testDatabase();
+  try {
+    const storage = await seedMutationProject(db);
+    await storage.commit({
+      projectId: 'project-1', pageId: 'page-1', commitId: 'commit-1', baseVersion: 0,
+      ops: [{ type: 'insert', id: 'line-1', after: '_head', text: 'Home' }], actorId: 'actor-1', now: 200,
+    });
+    await storage.setPinned('page-1', pinValue(1_700_000_000));
+    // A concurrent second pin request read the page as unpinned and writes a later pin value.
+    await storage.setPinned('page-1', pinValue(1_700_000_005));
+    assert.equal((await storage.getPageById('page-1'))?.pinned, pinValue(1_700_000_000));
+    await storage.setPinned('page-1', 0);
+    assert.equal((await storage.getPageById('page-1'))?.pinned, 0);
+  } finally {
+    await server.close();
+  }
+});
+
 void test('D1 rename rolls back the target and every backlink on an intermediate failure', async () => {
   const { server, db } = await testDatabase();
   try {

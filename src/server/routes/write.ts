@@ -97,9 +97,8 @@ export function registerWriteRoutes(app: Hono<ApiEnv>, deps: ApplicationDeps): v
     }
     const page = await storage.getPageById(body.pageId);
     if (page === null || page.projectId !== project.id || page.deleted) return jsonError(c, 404, 'not_found');
-    // ピン留め済みのページをもう一度ピン留めしても、ピン留めした時刻（並びの位置）は変えない。
-    if (!body.pinned) await storage.setPinned(page.id, 0);
-    else if (page.pinned === 0) await storage.setPinned(page.id, pinValue(now()));
+    // ピン留め済みのページをもう一度ピン留めしても、ピン留めした時刻（並びの位置）は変えない（setPinned が守る）。
+    await storage.setPinned(page.id, body.pinned ? pinValue(now()) : 0);
     return c.json({ pinned: body.pinned });
   });
 

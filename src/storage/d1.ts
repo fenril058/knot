@@ -854,7 +854,7 @@ export class D1Storage implements Storage {
   }
 
   async setPinned(pageId: string, pin: number): Promise<void> {
-    await this.#db.prepare('UPDATE pages SET pinned = ? WHERE id = ?').bind(pin, pageId).run();
+    await this.#db.prepare('UPDATE pages SET pinned = ? WHERE id = ? AND (? = 0 OR pinned = 0)').bind(pin, pageId, pin).run();
   }
 
   async getVisit(accountId: string, pageId: string): Promise<Visit | null> {

@@ -269,7 +269,11 @@ export interface Storage extends AttachmentRepository {
   listPageTitles(projectId: string): Promise<TitleEntry[]>;
   /** HTML レンダリング用の既知ページ。前方リンクを取得せず単一クエリで返す。 */
   listKnownPages(projectId: string): Promise<{ titleLc: string; title: string; image: string | null }[]>;
-  /** pin は core/pin.ts の pinValue の値。0 でピン留めを外す */
+  /**
+   * pin は core/pin.ts の pinValue の値。0 でピン留めを外す。
+   * 0 でない値は、まだピン留めしていないページにだけ書く。ピン留めした時刻（並びの位置）を、
+   * 同時に来た後のピン留めの要求で変えないよう、確かめと書き込みを 1 つの文で行う。
+   */
   setPinned(pageId: string, pin: number): Promise<void>;
   commit(input: CommitInput): Promise<CommitResult>;
   /** 既存ページは pageId で識別し、全文差分の作成から保存までを一つの transaction で行う。 */
