@@ -20,6 +20,7 @@ function createDatabaseAtVersion(path: string, version: number): DatabaseSync {
       '0004_api_tokens.sql',
       '0005_attachment_claims.sql',
       '0006_page_visit_views.sql',
+      '0007_actor_accounts.sql',
     ];
     const name = names[current - 1];
     assert.ok(name);
@@ -42,7 +43,7 @@ void test('マイグレーションで全テーブルが作られ user_version �
   for (const t of expected) assert.ok(names.includes(t), `${t} がない`);
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const v = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
-  assert.equal(v, 7);
+  assert.equal(v, 8);
   db.close();
 });
 
@@ -53,7 +54,7 @@ void test('再オープンしても適用済みマイグレーションを二重
   const db = openDatabase(path);
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const v = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
-  assert.equal(v, 7);
+  assert.equal(v, 8);
   db.close();
 });
 
@@ -79,7 +80,7 @@ void test('v5 の既存訪問行は v6 で1回の閲覧として移行し、次�
   assert.deepEqual(await storage.getPageVisitMetrics('p1'), { views: 2, accessed: 110 });
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
-  assert.equal(version, 7);
+  assert.equal(version, 8);
   await storage.close();
 });
 
@@ -146,7 +147,7 @@ void test('v6 の認証 user と imported user を Account と Actor に分離�
       + "('lines_page_ord', 'attachments_project_sha', 'attachment_claims_owner', 'page_visits_page_id')",
   ).count, 4);
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
-  assert.equal(one('PRAGMA user_version').user_version, 7);
+  assert.equal(one('PRAGMA user_version').user_version, 8);
   assert.equal(one(
     "SELECT count(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'users'",
   ).count, 0);
@@ -173,6 +174,26 @@ void test('v6 の不正な認証参照で migration が失敗した場合は sch
   assert.equal(version, 6);
   assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'users'").get() !== undefined, true);
   assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'actors'").get(), undefined);
+  db.close();
+});
+
+void test('v7 の links は v8 でアイコン記法だけの参照ではない行（icon_only = 0）になる', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'knot-db-v7-links-'));
+  const path = join(dir, 'knot.db');
+  const oldDb = createDatabaseAtVersion(path, 7);
+  oldDb.exec(`
+    INSERT INTO projects (id, name, display_name, created, updated) VALUES ('pr', 'pr', 'pr', 1, 1);
+    INSERT INTO pages (id, project_id, title, title_lc, version, pinned, deleted, image, created, updated)
+      VALUES ('p1', 'pr', 'P', 'p', 1, 0, 0, NULL, 1, 1);
+    INSERT INTO links (project_id, source_page_id, target_title_lc, target_title) VALUES ('pr', 'p1', 'q', 'Q');
+  `);
+  oldDb.close();
+
+  const db = openDatabase(path);
+  assert.deepEqual(
+    db.prepare('SELECT target_title_lc, icon_only FROM links').all().map((row) => ({ ...row })),
+    [{ target_title_lc: 'q', icon_only: 0 }],
+  );
   db.close();
 });
 

@@ -189,6 +189,21 @@ export function registerReadRoutes(app: Hono<ApiEnv>, deps: ApplicationDeps): vo
     return c.redirect(page.image, 302);
   });
 
+  // ページの履歴（#383）。すべてのコミットを版の昇順で返し、各版の復元はクライアントが行う（Workers の CPU を
+  // 使わない）。title は route 形状と percent-encoding の検証にだけ使い、対象は pageId で識別する
+  // （ADR 0013 の delete / rename と同じ。編集中にタイトル行を書き換えても、同じページを指せる）。
+  app.get('/api/knot/pages/:project/:title/history', async (c) => {
+    const project = await resolveProject(storage, c);
+    if (!project) return jsonError(c, 404, 'not_found');
+    if (safeDecode(c.req.param('title')) === null) return jsonError(c, 404, 'not_found');
+    const pageId = c.req.query('pageId');
+    if (pageId === undefined || pageId === '') return jsonError(c, 400, 'bad_request', { message: 'pageId required' });
+    const page = await storage.getPageById(pageId);
+    if (page === null || page.projectId !== project.id || page.deleted) return jsonError(c, 404, 'not_found');
+    const commits = await storage.listPageCommits(page.id);
+    return c.json({ pageId: page.id, title: page.title, version: page.version, commits });
+  });
+
   app.get('/api/pages/v2/:project/:title', getPage);
   app.get('/api/pages/:project/:title', getPage);
 }
