@@ -28,6 +28,10 @@ updates:
       # 1.86.0 は peer dependency に oxlint-tsgolint >=7.0.2003 を要求する。
       - dependency-name: "oxlint"
         versions: ["1.86.0"]
+      # 6.44.0〜6.44.2 では、選んだ範囲の次の行が文書の最後の行のとき、置き換えると末尾に改行が増える
+      # （#389、#403）。6.44.3 で直っている。
+      - dependency-name: "@codemirror/view"
+        versions: ["6.44.0", "6.44.1", "6.44.2"]
 
     groups:
       npm-minor-patch:
