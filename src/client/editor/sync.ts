@@ -3,6 +3,7 @@ import { alignLines, diffLines } from '../../core/diff.ts';
 import { ulid } from '../../core/id.ts';
 import { type Line, type LineOp } from '../../core/ops.ts';
 import { rebase, type RebaseConflict } from '../../core/rebase.ts';
+import { titleLc } from '../../core/title.ts';
 import { documentChanges, type DocumentChange } from './documentChanges.ts';
 
 export type Snapshot = { version: number; lines: Line[] };
@@ -246,12 +247,13 @@ export class SyncEngine {
     const unadjustedLocal = localOps.length === 0
       ? sentLines
       : applyOps(sentLines, localOps, this.#context(this.#confirmed.version + 1));
-    const local = alignAmbiguousDuplicateDeletionWithLatestChange(
+    const aligned = alignAmbiguousDuplicateDeletionWithLatestChange(
       this.#confirmed.lines,
       unadjustedLocal,
       latest.lines,
     );
-    const result = rebase(this.#confirmed.lines, local, latest.lines);
+    const { base, local } = adoptExistingTitleLine(this.#confirmed.lines, aligned, latest.lines);
+    const result = rebase(base, local, latest.lines);
 
     this.#confirmed = { version: latest.version, lines: [...latest.lines] };
     this.#currentTitle = latest.title;
@@ -486,6 +488,24 @@ function replaceDocumentEffect(
       after: after.map(({ id, text }) => ({ id, text })),
     },
     ...options,
+  };
+}
+
+// ページの作成（空の基準からの commit）が、同じタイトルで先に作られたページとの 409 になったとき（#381）。
+// 空の基準のままリベースすると、手元のタイトル行も挿入として扱われ、先に作られたページの本文にタイトルと
+// 同じ行が入る。手元のタイトル行を先に作られたページのタイトル行と同じ行とし、本文だけを合わせる。
+// 基準のタイトル行の字は手元と同じにして、タイトルの字はサーバ上の最新版を残す（大文字小文字だけが違う
+// 手元の表記でリネームしない）。手元のタイトル行の字は、表示中の文書との対応のため変えない。
+function adoptExistingTitleLine(
+  base: Line[], local: Line[], latest: Line[],
+): { base: Line[]; local: Line[] } {
+  const localTitle = local[0];
+  const latestTitle = latest[0];
+  if (base.length !== 0 || localTitle === undefined || latestTitle === undefined) return { base, local };
+  if (titleLc(localTitle.text) !== titleLc(latestTitle.text)) return { base, local };
+  return {
+    base: [{ ...latestTitle, text: localTitle.text }],
+    local: [{ ...localTitle, id: latestTitle.id }, ...local.slice(1)],
   };
 }
 

@@ -60,6 +60,47 @@ void test('基本往復: 編集を送信して成功すると確認済み snapsh
   assert.equal(sync.status, 'saved');
 });
 
+// ページの無いタイトルを 2 か所で書き始めると、後から保存した側の作成（baseVersion 0）は、先に作られたページとの
+// 409 になる。手元のタイトル行を先に作られたページのタイトル行として扱い、本文だけを合わせる（#381）。
+const newPageEngine = (title: string) => new SyncEngine({
+  snapshot: { version: 0, lines: [] },
+  title,
+  userId: 'self',
+  isNew: true,
+  makeId: idGenerator(),
+  now: () => 100,
+});
+
+void test('新しいページの作成が同じタイトルのページと競合すると、タイトル行を重ねずに本文を合わせて送る', () => {
+  const sync = newPageEngine('Today');
+  sync.bufferChanged(['Today', 'local draft']);
+  sync.flush();
+  const effects = sync.ackConflict({
+    id: 'page', version: 1, title: 'Today', lines: [line('title', 'Today'), line('remote', 'remote body')],
+  });
+  const replaced = effect(effects, 'replace-document');
+  assert.equal(replaced?.texts.filter((text) => text === 'Today').length, 1);
+  assert.deepEqual((replaced?.texts ?? []).toSorted(), ['Today', 'local draft', 'remote body'].toSorted());
+  assert.equal(replaced?.texts[0], 'Today');
+  const sent = effect(effects, 'send');
+  assert.equal(sent?.commit.baseVersion, 1);
+  assert.deepEqual(sent?.commit.ops.map((op) => op.type), ['insert']);
+  assert.equal(sync.pageId, 'page');
+});
+
+void test('手元のタイトルが大文字小文字だけ違うときは、先に作られたページのタイトルを残す', () => {
+  const sync = newPageEngine('today');
+  sync.bufferChanged(['today', 'local draft']);
+  sync.flush();
+  const effects = sync.ackConflict({
+    id: 'page', version: 1, title: 'Today', lines: [line('title', 'Today'), line('remote', 'remote body')],
+  });
+  const replaced = effect(effects, 'replace-document');
+  assert.equal(replaced?.texts[0], 'Today');
+  assert.ok(!replaced?.texts.includes('today'));
+  assert.ok(effect(effects, 'send')?.commit.ops.every((op) => op.type === 'insert'));
+});
+
 void test('送信中の追加編集は成功応答後に新 snapshot 基準の第2コミットになる', () => {
   const sync = engine([line('title', 'Title'), line('body', 'body')]);
   sync.bufferChanged(['Title', 'first']);

@@ -69,6 +69,9 @@ export type PageMeta = {
 export type PageSnapshot = PageMeta & { lines: Line[] };
 
 export type PageVisitMetrics = { views: number; accessed: number };
+
+/** ページの履歴の 1 版（#383）。ops は保存した行操作。版 0 から順に適用すると各版を復元できる。 */
+export type PageCommitRecord = { version: number; created: number; actor: Actor | null; ops: LineOp[] };
 export type PageSummary = PageMeta & PageVisitMetrics & { descriptions: string[]; linked: number };
 export type PageSort = 'updated' | 'created' | 'linked' | 'title' | 'views' | 'accessed';
 export type ListPageSummariesOptions = { skip: number; limit: number; sort: PageSort; pinnedFirst?: boolean };
@@ -248,6 +251,8 @@ export interface Storage extends AttachmentRepository {
   getPageByTitle(projectId: string, titleLcValue: string): Promise<PageSnapshot | null>;
   getPageById(pageId: string): Promise<PageSnapshot | null>;
   getPageAuthors(pageId: string): Promise<{ user: Actor | null; lastUpdateUser: Actor | null }>;
+  /** ページのすべてのコミットを版の昇順で返す（ページの履歴、#383）。作者の Actor が無ければ actor は null */
+  listPageCommits(pageId: string): Promise<PageCommitRecord[]>;
   listPages(projectId: string): Promise<PageMeta[]>;
   listPageSummaries(
     projectId: string,
@@ -260,12 +265,11 @@ export interface Storage extends AttachmentRepository {
    * 1hop の linksLc はそのページ自身の前方リンク lc。
    * links1hop と links2hop は updated の降順、同値なら id の昇順。
    * ページの無いタイトルでは pageId に '' を渡す。本文のリンクが無いので、そのタイトルへリンクしているページだけを返す。
-   * hasBackLinks: extractRefs は [X.icon] もリンクとして links に記録するため、
-   * これは「逆リンクまたはアイコン参照の有無」に一致し、応答フィールド
-   * hasBackLinksOrIcons の意味をそのまま満たす。
+   * リンク・linksLc・linked には、アイコン記法（[X.icon]）だけの参照を数えない（#279）。
+   * hasBackLinks: 逆リンクまたはアイコン記法の参照の有無。応答フィールド hasBackLinksOrIcons の意味。
    */
   getRelatedPages(projectId: string, pageId: string, titleLcValue: string): Promise<RelatedPages>;
-  /** 全ページのタイトルと前方リンク（原文タイトル）。search/titles と 2-hop・補完のデータ源 */
+  /** 全ページのタイトルと前方リンク（原文タイトル、アイコン記法だけの参照を除く）。search/titles と 2-hop・補完のデータ源 */
   listPageTitles(projectId: string): Promise<TitleEntry[]>;
   /** HTML レンダリング用の既知ページ。前方リンクを取得せず単一クエリで返す。 */
   listKnownPages(projectId: string): Promise<{ titleLc: string; title: string; image: string | null }[]>;

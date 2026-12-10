@@ -9,7 +9,7 @@ import {
   type PageMutation,
   renamePageGuarded,
 } from '../application/pageMutations.ts';
-import type { Line } from '../core/ops.ts';
+import type { Line, LineOp } from '../core/ops.ts';
 import type { SearchQuery } from '../core/searchQuery.ts';
 import {
   BadCommitError,
@@ -30,6 +30,7 @@ import {
   type ImportPageResult,
   type ListPageSummariesOptions,
   type NewAccount,
+  type PageCommitRecord,
   type PageMeta,
   type PageSnapshot,
   type PageSummary,
@@ -355,6 +356,27 @@ export class D1Storage implements Storage {
     return { user, lastUpdateUser };
   }
 
+  async listPageCommits(pageId: string): Promise<PageCommitRecord[]> {
+    const { results } = await this.#db.prepare(
+      `SELECT c.version, c.created, c.ops, a.id AS actor_id, a.name AS actor_name, a.display_name AS actor_display_name
+       FROM commits c LEFT JOIN actors a ON a.id = c.actor_id
+       WHERE c.page_id = ? ORDER BY c.version`,
+    ).bind(pageId).all<{
+      version: number; created: number; ops: string;
+      actor_id: string | null; actor_name: string | null; actor_display_name: string | null;
+    }>();
+    return results.map((row) => ({
+      version: row.version,
+      created: row.created,
+      actor: row.actor_id === null || row.actor_name === null || row.actor_display_name === null
+        ? null
+        : { id: row.actor_id, name: row.actor_name, displayName: row.actor_display_name },
+      // ops は保存時に JSON.stringify した LineOp[]。
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+      ops: JSON.parse(row.ops) as LineOp[],
+    }));
+  }
+
   #snapshot(row: PageSnapshotRow): PageSnapshot {
     return { ...pageMeta(row), lines: lineArray(row.lines_json) };
   }
@@ -518,8 +540,9 @@ export class D1Storage implements Storage {
       ),
       this.#db.prepare('DELETE FROM links WHERE source_page_id = ?').bind(after.id),
       this.#db.prepare(
-        `INSERT OR IGNORE INTO links (project_id, source_page_id, target_title_lc, target_title)
-         SELECT ?, ?, json_extract(value, '$.titleLc'), json_extract(value, '$.title') FROM json_each(?)`,
+        `INSERT OR IGNORE INTO links (project_id, source_page_id, target_title_lc, target_title, icon_only)
+         SELECT ?, ?, json_extract(value, '$.titleLc'), json_extract(value, '$.title'), json_extract(value, '$.iconOnly')
+         FROM json_each(?)`,
       ).bind(after.projectId, after.id, JSON.stringify(derived.links)),
       this.#db.prepare('DELETE FROM pages_fts WHERE page_id = ?').bind(after.id),
     );
@@ -668,9 +691,9 @@ export class D1Storage implements Storage {
          )`,
       ),
       this.#db.prepare(
-        `INSERT OR IGNORE INTO links (project_id, source_page_id, target_title_lc, target_title)
+        `INSERT OR IGNORE INTO links (project_id, source_page_id, target_title_lc, target_title, icon_only)
          SELECT json_extract(mutation.value, '$.after.projectId'), json_extract(mutation.value, '$.after.id'),
-           json_extract(link.value, '$.titleLc'), json_extract(link.value, '$.title')
+           json_extract(link.value, '$.titleLc'), json_extract(link.value, '$.title'), json_extract(link.value, '$.iconOnly')
          FROM json_each(${payloadSql}) AS mutation, json_each(mutation.value, '$.derived.links') AS link`,
       ),
       this.#db.prepare(
@@ -724,7 +747,8 @@ export class D1Storage implements Storage {
         .bind(projectId).first<{ n: number }>(),
       this.#db.prepare(
         `SELECT p.*,
-           (SELECT COUNT(*) FROM links l WHERE l.project_id = p.project_id AND l.target_title_lc = p.title_lc) AS linked,
+           (SELECT COUNT(*) FROM links l
+             WHERE l.project_id = p.project_id AND l.target_title_lc = p.title_lc AND l.icon_only = 0) AS linked,
            COALESCE((SELECT SUM(pv.views) FROM page_visits pv WHERE pv.page_id = p.id), 0) AS views,
            COALESCE((SELECT MAX(pv.visited) FROM page_visits pv WHERE pv.page_id = p.id), 0) AS accessed,
            (SELECT json_group_array(text) FROM (
@@ -758,18 +782,18 @@ export class D1Storage implements Storage {
     const [rowsResult, stats] = await Promise.all([
       this.#db.prepare(
         `WITH targets AS (
-           SELECT target_title_lc FROM links WHERE project_id = ? AND source_page_id = ?
+           SELECT target_title_lc FROM links WHERE project_id = ? AND source_page_id = ? AND icon_only = 0
          ), one_hop AS (
            SELECT p.id FROM targets t JOIN pages p
              ON p.project_id = ? AND p.title_lc = t.target_title_lc
            WHERE p.deleted = 0 AND p.id != ?
            UNION
            SELECT p.id FROM links l JOIN pages p ON p.id = l.source_page_id
-           WHERE l.project_id = ? AND l.target_title_lc = ? AND p.deleted = 0 AND p.id != ?
+           WHERE l.project_id = ? AND l.target_title_lc = ? AND l.icon_only = 0 AND p.deleted = 0 AND p.id != ?
          ), two_hop AS (
            SELECT p.id, json_group_array(candidate.target_title_lc) AS shared_json
            FROM targets t JOIN links candidate
-             ON candidate.project_id = ? AND candidate.target_title_lc = t.target_title_lc
+             ON candidate.project_id = ? AND candidate.target_title_lc = t.target_title_lc AND candidate.icon_only = 0
            JOIN pages p ON p.id = candidate.source_page_id
            WHERE p.deleted = 0 AND p.id != ? AND NOT EXISTS (SELECT 1 FROM one_hop o WHERE o.id = p.id)
            GROUP BY p.id
@@ -782,10 +806,11 @@ export class D1Storage implements Storage {
            (SELECT json_group_array(text) FROM (
              SELECT text FROM lines WHERE page_id = p.id AND ord > 0 AND text <> '' ORDER BY ord LIMIT 5
            )) AS descriptions_json,
-           (SELECT json_group_array(target_title_lc) FROM links outbound WHERE outbound.source_page_id = p.id)
-             AS links_json,
+           (SELECT json_group_array(target_title_lc) FROM links outbound
+             WHERE outbound.source_page_id = p.id AND outbound.icon_only = 0) AS links_json,
            (SELECT COUNT(*) FROM links inbound
-             WHERE inbound.project_id = p.project_id AND inbound.target_title_lc = p.title_lc) AS linked,
+             WHERE inbound.project_id = p.project_id AND inbound.target_title_lc = p.title_lc AND inbound.icon_only = 0)
+             AS linked,
            COALESCE((SELECT MAX(visited) FROM page_visits WHERE page_id = p.id), 0) AS accessed
          FROM candidates JOIN pages p ON p.id = candidates.id
          ORDER BY candidates.hop, p.updated DESC, p.id`,
@@ -800,9 +825,10 @@ export class D1Storage implements Storage {
         projectId,
         pageId,
       ).all<RelatedRow>(),
+      // has_back_links（hasBackLinksOrIcons）は、アイコン記法だけの参照も数える。
       this.#db.prepare(
         `SELECT
-           (SELECT COUNT(*) FROM links WHERE project_id = ? AND target_title_lc = ?) AS linked,
+           (SELECT COUNT(*) FROM links WHERE project_id = ? AND target_title_lc = ? AND icon_only = 0) AS linked,
            EXISTS(
              SELECT 1 FROM links l JOIN pages p ON p.id = l.source_page_id
              WHERE l.project_id = ? AND l.target_title_lc = ? AND p.id != ? AND p.deleted = 0
@@ -833,7 +859,8 @@ export class D1Storage implements Storage {
   async listPageTitles(projectId: string): Promise<TitleEntry[]> {
     const rows = (await this.#db.prepare(
       `SELECT p.*,
-         (SELECT json_group_array(target_title) FROM links l WHERE l.source_page_id = p.id) AS links_json
+         (SELECT json_group_array(target_title) FROM links l WHERE l.source_page_id = p.id AND l.icon_only = 0)
+           AS links_json
        FROM pages p WHERE p.project_id = ? AND p.deleted = 0 ORDER BY p.updated DESC, p.id`,
     ).bind(projectId).all<PageRow & { links_json: string }>()).results;
     return rows.map((row) => ({
@@ -975,8 +1002,9 @@ export class D1Storage implements Storage {
       ];
       for (const target of derived.links) {
         statements.push(this.#db.prepare(
-          'INSERT OR IGNORE INTO links (project_id, source_page_id, target_title_lc, target_title) VALUES (?, ?, ?, ?)',
-        ).bind(page.project_id, page.id, target.titleLc, target.title));
+          `INSERT OR IGNORE INTO links (project_id, source_page_id, target_title_lc, target_title, icon_only)
+           VALUES (?, ?, ?, ?, ?)`,
+        ).bind(page.project_id, page.id, target.titleLc, target.title, target.iconOnly ? 1 : 0));
       }
       if (derived.searchText !== null) {
         statements.push(this.#db.prepare(

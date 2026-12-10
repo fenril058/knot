@@ -276,6 +276,7 @@ ${pageNav(project.name, projectLink(project), { pageMenu: true })}
 <button type="button" id="pin-button" data-pinned="${page.pinned ? 'true' : 'false'}">${page.pinned ? 'ピン留めを外す' : 'ピン留めする'}</button>
 <button type="button" id="duplicate-button">複製</button>
 <button type="button" id="rename-button">リネーム</button>
+<button type="button" id="history-button">履歴</button>
 <button type="button" id="delete-button">削除</button>
 </div>
 </details>
@@ -298,6 +299,18 @@ ${pageNav(project.name, projectLink(project), { pageMenu: true })}
 <p>「${page.title}」を削除しますか？</p>
 <p id="delete-error" class="error" hidden></p>
 <div class="dialog-actions"><button type="submit" class="danger">削除</button><button type="button" data-dialog-close>キャンセル</button></div>
+</form></dialog>
+<dialog id="history-dialog" class="history-dialog" aria-labelledby="history-heading"><form id="history-form">
+<h2 id="history-heading">ページの履歴</h2>
+<p id="history-loading">読み込み中…</p>
+<div id="history-controls" class="history-controls" hidden>
+<input id="history-slider" type="range" min="1" max="1" step="1" value="1" aria-label="版">
+<p id="history-meta" class="history-meta" aria-live="polite"></p>
+</div>
+<ol id="history-lines" class="history-lines" aria-label="この版の本文"></ol>
+<p id="history-error" class="error" hidden></p>
+<p class="history-note">戻すと、タイトルは今のまま、本文だけがこの版になります。戻した変更も履歴に残ります。</p>
+<div class="dialog-actions"><button type="submit" id="history-restore" disabled>この版の本文に戻す</button><button type="button" data-dialog-close>閉じる</button></div>
 </form></dialog>
 </div>
 </div>

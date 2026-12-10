@@ -1,6 +1,7 @@
 import { ulid } from '../../core/id.ts';
 import { encodeTitleForUrl, pageHref } from '../../core/title.ts';
 import { requestSettledPage, type SettledPage } from '../editSession.ts';
+import { historyRows, parseHistoryCommits, replayHistory, restoreOps, sameBodyAsLatest, type HistoryVersion } from './history.ts';
 import { duplicateOps } from './ops.ts';
 
 type DialogElements = { dialog: HTMLDialogElement; form: HTMLFormElement; error: HTMLElement };
@@ -34,6 +35,31 @@ async function errorMessage(response: Response): Promise<string> {
 
 function showError(elements: DialogElements, message: string): void {
   elements.error.textContent = message;
+  elements.error.hidden = false;
+}
+
+// 複製先のタイトルにページがあると、commit API は 409 reason: version と、そのタイトルのページを返す（#165）。
+// 返ったページは複製元ではないので、rename / delete の競合の案内（showConflict）は使わない。
+// 他の 409 は応答の message か既定の文にする。
+async function showDuplicateError(elements: DialogElements, response: Response, project: string): Promise<void> {
+  if (response.status !== 409) return showError(elements, await errorMessage(response));
+  let body: { reason?: unknown; page?: { title?: unknown } };
+  try {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    body = await response.json() as typeof body;
+  } catch {
+    return showError(elements, `操作に失敗しました（${response.status}）`);
+  }
+  const existing = body?.page?.title;
+  if (body?.reason !== 'version' || typeof existing !== 'string') {
+    return showError(elements, `操作に失敗しました（${response.status}）`);
+  }
+  const link = document.createElement('a');
+  link.href = pageHref(project, existing);
+  link.textContent = existing;
+  elements.error.replaceChildren(
+    document.createTextNode('「'), link, document.createTextNode('」というページはすでにあります。別のタイトルを指定してください'),
+  );
   elements.error.hidden = false;
 }
 
@@ -183,6 +209,7 @@ pinButton.addEventListener('click', () => {
 });
 
 requireElement('#duplicate-button', HTMLButtonElement).addEventListener('click', () => duplicate.dialog.showModal());
+requireElement('#history-button', HTMLButtonElement).addEventListener('click', () => openHistory());
 requireElement('#rename-button', HTMLButtonElement).addEventListener('click', () => rename.dialog.showModal());
 requireElement('#delete-button', HTMLButtonElement).addEventListener('click', () => remove.dialog.showModal());
 for (const button of document.querySelectorAll<HTMLButtonElement>('[data-dialog-close]')) {
@@ -210,7 +237,7 @@ duplicate.form.addEventListener('submit', (event) => {
         headers: { 'Content-Type': 'application/json', 'X-Knot-Client': 'page-menu' },
         body: JSON.stringify({ commitId: ulid(), baseVersion: 0, ops: duplicateOps(source.lines, newTitle, ulid) }),
       });
-      if (!response.ok) return showError(duplicate, await errorMessage(response));
+      if (!response.ok) return showDuplicateError(duplicate, response, project);
       window.location.assign(pageHref(project, newTitle));
     } catch {
       showError(duplicate, '通信に失敗しました。もう一度お試しください');
@@ -263,6 +290,143 @@ remove.form.addEventListener('submit', (event) => {
       window.location.assign(`/${encodeURIComponent(project)}`);
     } catch {
       showError(remove, '通信に失敗しました。もう一度お試しください');
+    }
+  })();
+});
+
+// ページの履歴（#383）。開くたびに履歴を読み直し、スライダーで版をたどる。「この版の本文に戻す」は、
+// 他のページ操作と同じく手元の編集を保存し終えてから、今の版を基準に全文置換（ADR 0014）を送る。
+const history = dialogElements('history');
+const historyLoading = requireElement('#history-loading', HTMLElement);
+const historyControls = requireElement('#history-controls', HTMLElement);
+const historySlider = requireElement('#history-slider', HTMLInputElement);
+const historyMeta = requireElement('#history-meta', HTMLElement);
+const historyLines = requireElement('#history-lines', HTMLOListElement);
+const historyRestore = requireElement('#history-restore', HTMLButtonElement);
+let historyVersions: HistoryVersion[] = [];
+// 戻す操作を送ってから応答が届くまで。版を選び直しても、その間は次の操作を受け付けない。
+let restoring = false;
+
+function selectedHistoryVersion(): HistoryVersion | undefined {
+  return historyVersions[Number(historySlider.value) - 1];
+}
+
+function renderHistoryVersion(): void {
+  const selected = selectedHistoryVersion();
+  if (selected === undefined) return;
+  const latest = historyVersions.at(-1);
+  const created = new Date(selected.created * 1000);
+  const changes = [
+    selected.inserted === 0 ? '' : `+${selected.inserted}`,
+    selected.updated === 0 ? '' : `~${selected.updated}`,
+    selected.deleted === 0 ? '' : `−${selected.deleted}`,
+  ].filter((part) => part !== '').join(' ');
+  historyMeta.textContent = [
+    `版 ${selected.version} / ${latest?.version ?? selected.version}`,
+    `${exactFormat.format(created)}（${relativeTime(created)}）`,
+    selected.actorName ?? '',
+    changes,
+  ].filter((part) => part !== '').join(' ・ ');
+  const index = Number(historySlider.value) - 1;
+  historyLines.replaceChildren(...historyRows(historyVersions[index - 1]?.lines ?? [], selected).map((row) => {
+    const item = document.createElement(row.kind === 'removed' ? 'del' : 'li');
+    if (row.kind === 'removed') {
+      const wrapper = document.createElement('li');
+      wrapper.className = 'history-removed';
+      item.textContent = row.text;
+      wrapper.append(item);
+      return wrapper;
+    }
+    item.textContent = row.text;
+    if (row.kind === 'changed') item.className = 'history-changed';
+    return item;
+  }));
+  historyRestore.disabled = restoring || latest === undefined || sameBodyAsLatest(latest, selected);
+}
+
+historySlider.addEventListener('input', renderHistoryVersion);
+
+// 関数宣言にすると巻き上げで dataset の検査より前に呼べることになり、project と pageId の絞り込みが効かない。
+const openHistory = (): void => {
+  history.error.hidden = true;
+  historyLoading.hidden = false;
+  historyControls.hidden = true;
+  historyLines.replaceChildren();
+  historyRestore.disabled = true;
+  historyVersions = [];
+  history.dialog.showModal();
+  const signal = operationSignal(history.dialog);
+  void (async () => {
+    const current = await settledOrShowError(history, signal);
+    if (current === undefined) return;
+    try {
+      const response = await fetch(
+        `/api/knot/pages/${encodeURIComponent(project)}/${encodeTitleForUrl(current.title)}/history?pageId=${encodeURIComponent(pageId)}`,
+        { headers: { 'X-Knot-Client': 'page-menu' } },
+      );
+      if (abandoned(history, signal)) return;
+      if (!response.ok) return showError(history, await errorMessage(response));
+      const versions = replayHistory(parseHistoryCommits(await response.json()));
+      if (abandoned(history, signal)) return;
+      historyVersions = versions;
+      historySlider.max = String(versions.length);
+      historySlider.value = String(versions.length);
+      historyLoading.hidden = true;
+      historyControls.hidden = versions.length === 0;
+      renderHistoryVersion();
+    } catch (error) {
+      if (abandoned(history, signal)) return;
+      historyLoading.hidden = true;
+      showError(history, error instanceof TypeError ? '通信に失敗しました。もう一度お試しください' : '履歴を読み込めませんでした');
+    }
+  })();
+};
+
+// 戻す操作を終えたら、ダイアログが閉じられていなくても次の操作を受け付ける。
+const finishRestore = (): void => {
+  restoring = false;
+  renderHistoryVersion();
+};
+
+history.form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (restoring) return;
+  history.error.hidden = true;
+  const selected = selectedHistoryVersion();
+  const latest = historyVersions.at(-1);
+  if (selected === undefined || latest === undefined || sameBodyAsLatest(latest, selected)) return;
+  // 基準は、画面を開いたときの版ではなく、履歴を読んだときの最新の版にする。画面を開いた後にほかの編集が
+  // 保存されていても、履歴を開き直せば戻せる。
+  const ops = restoreOps(latest, selected, ulid);
+  restoring = true;
+  historyRestore.disabled = true;
+  const signal = operationSignal(history.dialog);
+  void (async () => {
+    // 手元の編集を保存し終えてから送る。保存で版が進んでいれば、下の送信は競合する。
+    const current = await settledOrShowError(history, signal);
+    if (current === undefined) {
+      finishRestore();
+      return;
+    }
+    try {
+      const response = await fetch(`/api/knot/pages/${encodeURIComponent(project)}/${encodeTitleForUrl(current.title)}/commits`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Knot-Client': 'page-menu' },
+        body: JSON.stringify({ pageId, commitId: ulid(), baseVersion: latest.version, ops }),
+      });
+      if (abandoned(history, signal)) {
+        finishRestore();
+        return;
+      }
+      if (!response.ok) {
+        finishRestore();
+        if (response.status === 409) return showError(history, '他の編集と競合しました。履歴を開き直してください');
+        return showError(history, await errorMessage(response));
+      }
+      window.location.reload();
+    } catch {
+      finishRestore();
+      showError(history, '通信に失敗しました。もう一度お試しください');
     }
   })();
 });

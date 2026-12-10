@@ -91,6 +91,61 @@ test('Escape で候補を閉じて検索欄から抜け、検索欄への入力�
   await expect(page.locator('#editor-root .cm-content')).toBeFocused();
 });
 
+// Cosense のヘルプ「ショートカットキー」の ctrl(cmd) + g「search form にフォーカス」（#374）。
+test('ctrl + g で、閲覧中も編集中も検索欄へ focus を移し、編集中の本文には入力しない', async ({ page }, testInfo) => {
+  await loginE2eAccount(page, 'search-e2e');
+  const title = `navsearch-ctrl-g-${testInfo.workerIndex}-${testInfo.repeatEachIndex}`;
+  await createE2ePage(page, title, ['ctrl + g で検索欄へ移る本文']);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/e2e/${title}`);
+  const input = page.locator('.nav-search-input');
+  await page.keyboard.press('ControlOrMeta+g');
+  await expect(input).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(input).not.toBeFocused();
+
+  // 編集中に押すと、本文から検索欄へ移り、続けて打った字は検索欄に入る。
+  await page.locator('#editor-root .line-row').nth(1).click({ position: lineRowClickPosition });
+  await expect(page.locator('#editor-root .cm-content')).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+g');
+  await expect(input).toBeFocused();
+  await page.keyboard.type(title);
+  await expect(input).toHaveValue(title);
+  await expect(page.locator('.nav-search-candidates a')).toHaveText([title]);
+  await expect(page.locator('#editor-root .cm-line').nth(1)).toHaveText('ctrl + g で検索欄へ移る本文');
+});
+
+test('767px 以下では、ctrl + g でたたんだ検索欄を開いてから focus を移す', async ({ page }, testInfo) => {
+  await loginE2eAccount(page, 'search-e2e');
+  const title = `navsearch-ctrl-g-narrow-${testInfo.workerIndex}-${testInfo.repeatEachIndex}`;
+  await createE2ePage(page, title, ['狭い画面の本文']);
+
+  await page.setViewportSize({ width: 375, height: 700 });
+  await page.goto(`/e2e/${title}`);
+  const input = page.locator('.nav-search-input');
+  await expect(input).toBeHidden();
+  await page.keyboard.press('ControlOrMeta+g');
+  await expect(input).toBeVisible();
+  await expect(input).toBeFocused();
+  await expect(page.locator('.nav-search-toggle')).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('ページ操作のダイアログを開いている間は、ctrl + g で検索欄へ移らない', async ({ page }, testInfo) => {
+  await loginE2eAccount(page, 'search-e2e');
+  const title = `navsearch-ctrl-g-dialog-${testInfo.workerIndex}-${testInfo.repeatEachIndex}`;
+  await createE2ePage(page, title, ['ダイアログの後ろの本文']);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/e2e/${title}`);
+  await page.locator('#page-actions > summary').click();
+  await page.locator('#rename-button').click();
+  await expect(page.locator('#rename-title')).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+g');
+  await expect(page.locator('#rename-title')).toBeFocused();
+  await expect(page.locator('.nav-search-input')).not.toBeFocused();
+});
+
 test('候補を選ばずに Enter を押すと全文検索の結果ページへ移り、語を含むページを語を示して並べる', async ({ page }, testInfo) => {
   await loginE2eAccount(page, 'search-e2e');
   const suffix = `${testInfo.workerIndex}-${testInfo.repeatEachIndex}`;
