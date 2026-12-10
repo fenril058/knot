@@ -10,7 +10,7 @@ import {
   type PageRepository,
   type PageTransaction,
 } from '../application/pageMutations.ts';
-import type { Line } from '../core/ops.ts';
+import type { Line, LineOp } from '../core/ops.ts';
 import { ulid } from '../core/id.ts';
 import type { SearchQuery } from '../core/searchQuery.ts';
 import {
@@ -30,6 +30,7 @@ import {
   type ImportPageResult,
   type ListPageSummariesOptions,
   type NewAccount,
+  type PageCommitRecord,
   type PageMeta,
   type PageSort,
   type PageSnapshot,
@@ -111,6 +112,28 @@ function isUniqueConstraint(error: unknown): boolean {
     && error !== null
     && 'errcode' in error
     && error.errcode === SQLITE_CONSTRAINT_UNIQUE;
+}
+
+type PageCommitRow = {
+  version: number;
+  created: number;
+  ops: string;
+  actor_id: string | null;
+  actor_name: string | null;
+  actor_display_name: string | null;
+};
+
+function pageCommitRecord(row: PageCommitRow): PageCommitRecord {
+  return {
+    version: row.version,
+    created: row.created,
+    actor: row.actor_id === null || row.actor_name === null || row.actor_display_name === null
+      ? null
+      : { id: row.actor_id, name: row.actor_name, displayName: row.actor_display_name },
+    // ops は保存時に JSON.stringify した LineOp[]。
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    ops: JSON.parse(row.ops) as LineOp[],
+  };
 }
 
 export class SqliteStorage implements Storage {
@@ -268,6 +291,19 @@ export class SqliteStorage implements Storage {
         ? { id: row.last_id, name: row.last_name, displayName: row.last_display_name }
         : null;
     return { user, lastUpdateUser };
+  }
+
+  async listPageCommits(pageId: string): Promise<PageCommitRecord[]> {
+    // node:sqlite の all() は行を unknown の object で返す。列は直下の SELECT と一致する。
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    const rows = this.#db
+      .prepare(
+        `SELECT c.version, c.created, c.ops, a.id AS actor_id, a.name AS actor_name, a.display_name AS actor_display_name
+         FROM commits c LEFT JOIN actors a ON a.id = c.actor_id
+         WHERE c.page_id = ? ORDER BY c.version`,
+      )
+      .all(pageId) as PageCommitRow[];
+    return rows.map(pageCommitRecord);
   }
 
   #accountRowToAccount(r: AccountRow): Account {

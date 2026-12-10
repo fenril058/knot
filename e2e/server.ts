@@ -47,6 +47,7 @@ const accountNames = [
   'telomere-e2e',
   'telomere-edit-e2e',
   'telomere-mobile-e2e',
+  'history-e2e',
   'active-line-e2e',
   'caret-e2e',
   'caret-mobile-e2e',

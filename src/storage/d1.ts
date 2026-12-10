@@ -9,7 +9,7 @@ import {
   type PageMutation,
   renamePageGuarded,
 } from '../application/pageMutations.ts';
-import type { Line } from '../core/ops.ts';
+import type { Line, LineOp } from '../core/ops.ts';
 import type { SearchQuery } from '../core/searchQuery.ts';
 import {
   BadCommitError,
@@ -30,6 +30,7 @@ import {
   type ImportPageResult,
   type ListPageSummariesOptions,
   type NewAccount,
+  type PageCommitRecord,
   type PageMeta,
   type PageSnapshot,
   type PageSummary,
@@ -353,6 +354,27 @@ export class D1Storage implements Storage {
       ? { id: row.last_id, name: row.last_name, displayName: row.last_display_name }
       : null;
     return { user, lastUpdateUser };
+  }
+
+  async listPageCommits(pageId: string): Promise<PageCommitRecord[]> {
+    const { results } = await this.#db.prepare(
+      `SELECT c.version, c.created, c.ops, a.id AS actor_id, a.name AS actor_name, a.display_name AS actor_display_name
+       FROM commits c LEFT JOIN actors a ON a.id = c.actor_id
+       WHERE c.page_id = ? ORDER BY c.version`,
+    ).bind(pageId).all<{
+      version: number; created: number; ops: string;
+      actor_id: string | null; actor_name: string | null; actor_display_name: string | null;
+    }>();
+    return results.map((row) => ({
+      version: row.version,
+      created: row.created,
+      actor: row.actor_id === null || row.actor_name === null || row.actor_display_name === null
+        ? null
+        : { id: row.actor_id, name: row.actor_name, displayName: row.actor_display_name },
+      // ops は保存時に JSON.stringify した LineOp[]。
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+      ops: JSON.parse(row.ops) as LineOp[],
+    }));
   }
 
   #snapshot(row: PageSnapshotRow): PageSnapshot {
