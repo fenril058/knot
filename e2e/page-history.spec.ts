@@ -24,6 +24,29 @@ async function openHistory(page: Page): Promise<void> {
   await expect(page.locator('#history-controls')).toBeVisible();
 }
 
+// openHistory は版の操作部が見えるまで待つので、読み込み中に操作部が隠れていないと、その待ちが効かない（#401）。
+test('履歴を読み込むあいだは「読み込み中」を出し、版の操作部は出さない', async ({ page }, testInfo) => {
+  await loginE2eAccount(page, 'history-e2e');
+  const title = `history-loading-${testInfo.workerIndex}-${testInfo.repeatEachIndex}`;
+  await createE2ePage(page, title, ['本文']);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/e2e/${title}`);
+  const released = deferred();
+  await page.route(`**/api/knot/pages/e2e/${title}/history*`, async (route) => {
+    await released.promise;
+    await route.continue();
+  });
+
+  await page.locator('#page-actions > summary').click();
+  await page.locator('#history-button').click();
+  await expect(page.locator('#history-loading')).toBeVisible();
+  await expect(page.locator('#history-controls')).toBeHidden();
+  released.resolve();
+  await expect(page.locator('#history-controls')).toBeVisible();
+  await expect(page.locator('#history-loading')).toBeHidden();
+  await expect(page.locator('#history-meta')).toContainText('版 1 / 1');
+});
+
 test('履歴で過去の版をたどり、その版の本文に戻すと、タイトルは今のまま本文だけが戻り、戻した変更も履歴に残る', async ({ page }, testInfo) => {
   await loginE2eAccount(page, 'history-e2e');
   const title = `history-restore-${testInfo.workerIndex}-${testInfo.repeatEachIndex}`;
