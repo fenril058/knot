@@ -1,5 +1,5 @@
 import { EditorSelection, type ChangeSpec, type EditorState, type SelectionRange, type Text, type TransactionSpec } from '@codemirror/state';
-import type { KeyBinding } from '@codemirror/view';
+import type { Command, KeyBinding } from '@codemirror/view';
 import { indentLine, dedentLine } from '../indent.ts';
 import {
   dedentBlock, dedentLines, indentBlock, indentLines, moveBlockDown, moveBlockUp, moveLinesDown, moveLinesUp,
@@ -134,10 +134,10 @@ export function outlineTransaction(
 
 // どの場合もキーを消費する。操作できないとき（タイトル行など）に CodeMirror の既定の割り当て（行の入れ替えなど）へ
 // 落ちると、タイトル行を動かしてしまう。
-function outlineCommand(
+export function outlineCommand(
   operation: (lines: readonly string[], range: LineRange) => OutlineEdit | null,
   userEvent: string,
-): KeyBinding['run'] {
+): Command {
   return (view) => {
     const transaction = outlineTransaction(view.state, operation, userEvent);
     if (transaction !== null) view.dispatch(transaction);

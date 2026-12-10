@@ -1271,3 +1271,128 @@ test('mobile browser でも、本文の画像を tap すると画像を大きく
   await expect(page.locator('#editor-root .cm-line').nth(1)).toHaveText('[https://i.gyazo.com/wide.png]');
   await expect(page.locator('.telomere-info')).toBeHidden();
 });
+
+// スマートフォンの編集のボタンの帯（#385）。エディタに focus がある間だけ出し、押してもエディタから focus を
+// 外さない。Playwright は software keyboard を出さないので、keyboard の上に出す位置はここでは確かめない。
+test('mobile browser は編集中だけボタンの帯を出し、押しても focus を外さずにインデント・移動・括弧・undo を行う', async ({ page }, testInfo) => {
+  await loginE2eAccount(page, 'toolbar-mobile-e2e');
+  const title = `toolbar-mobile-${testInfo.project.name}-${testInfo.workerIndex}-${testInfo.repeatEachIndex}`;
+  await createE2ePage(page, title, ['A', 'B word']);
+  await page.goto(`/e2e/${title}`);
+  const toolbar = page.getByRole('toolbar', { name: '編集の操作' });
+  await expect(toolbar).toHaveCount(0);
+
+  await page.locator('.page-body .line-row').nth(2).tap();
+  const editor = page.locator('#editor-root .cm-content');
+  await expect(editor).toBeFocused();
+  await expect(toolbar).toBeVisible();
+  const lines = page.locator('#editor-root .cm-line');
+  // ボタンの操作が本文を変え、保存まで届くことを、エディタの行と保存したページの両方で確かめる。
+  const expectText = async (expected: string[]): Promise<void> => {
+    await expect(lines).toHaveText(expected);
+    await expect.poll(async () => {
+      const response = await page.request.get(`/api/pages/e2e/${title}`);
+      return (await response.json()).lines.map((line: { text: string }) => line.text);
+    }).toEqual(expected);
+  };
+
+  await toolbar.getByRole('button', { name: 'インデントを深くする' }).tap();
+  await expect(editor).toBeFocused();
+  await expectText([title, 'A', ' B word']);
+  await toolbar.getByRole('button', { name: 'ブロックを上へ移す' }).tap();
+  await expectText([title, ' B word', 'A']);
+  await toolbar.getByRole('button', { name: '元に戻す' }).tap();
+  await expectText([title, 'A', ' B word']);
+  await toolbar.getByRole('button', { name: 'インデントを浅くする' }).tap();
+  await expectText([title, 'A', 'B word']);
+  await page.keyboard.press('End');
+  await toolbar.getByRole('button', { name: '括弧で囲む' }).tap();
+  await page.keyboard.insertText('link');
+  await expectText([title, 'A', 'B word[link]']);
+  await expect(editor).toBeFocused();
+
+  // focus が外れたら隠す。
+  await editor.evaluate((element) => {
+    if (element instanceof HTMLElement) element.blur();
+  });
+  await expect(toolbar).toBeHidden();
+});
+
+test('mobile browser は画面の下の端の行で打っても、caret をボタンの帯の下に隠さない', async ({ page }, testInfo) => {
+  await loginE2eAccount(page, 'toolbar-mobile-e2e');
+  const title = `toolbar-caret-${testInfo.project.name}-${testInfo.workerIndex}-${testInfo.repeatEachIndex}`;
+  await createE2ePage(page, title, Array.from({ length: 60 }, (_, index) => `行 ${index + 1}`));
+  await page.goto(`/e2e/${title}`);
+  // 画面の下の端に掛かっている行を押して編集を始め、その行の末尾で改行して打つ。
+  const height = page.viewportSize()!.height;
+  const rows = page.locator('.page-body .line-row');
+  const bottomRow = await rows.evaluateAll((elements, viewportHeight) => elements.findIndex((element) => {
+    const box = element.getBoundingClientRect();
+    return box.top < viewportHeight - 10 && box.bottom >= viewportHeight - 10;
+  }), height);
+  expect(bottomRow).toBeGreaterThan(0);
+  await rows.nth(bottomRow).tap({ position: { x: 40, y: 4 } });
+  const toolbar = page.getByRole('toolbar', { name: '編集の操作' });
+  await expect(toolbar).toBeVisible();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText('\n続けて打った行');
+  const caret = await editorCaret(page);
+  const bar = (await toolbar.boundingBox())!;
+  expect(caret.text).toBe('続けて打った行');
+  expect(caret.top).toBeLessThan(bar.y - 10);
+});
+
+// キーボードや支援技術は、帯のボタンへ focus を移してから押す。focus がエディタから外れても、帯の中にある間は
+// 帯を隠さず、押した後はエディタへ focus を戻す。
+test('mobile browser は帯のボタンへ focus が移っても帯を隠さず、そのボタンで操作してエディタへ戻る', async ({ page }, testInfo) => {
+  await loginE2eAccount(page, 'toolbar-mobile-e2e');
+  const title = `toolbar-focus-${testInfo.project.name}-${testInfo.workerIndex}-${testInfo.repeatEachIndex}`;
+  await createE2ePage(page, title, ['A', 'B']);
+  await page.goto(`/e2e/${title}`);
+  await page.locator('.page-body .line-row').nth(2).tap();
+  const editor = page.locator('#editor-root .cm-content');
+  await expect(editor).toBeFocused();
+  const toolbar = page.getByRole('toolbar', { name: '編集の操作' });
+  await expect(toolbar).toBeVisible();
+
+  const indent = toolbar.getByRole('button', { name: 'インデントを深くする' });
+  await indent.focus();
+  await expect(indent).toBeFocused();
+  // focus の移動を受けて帯を出すか隠すかを決め直すのは、次の描画の前。2 フレーム待ってから見る。
+  await page.evaluate(() => new Promise((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(resolve));
+  }));
+  await expect(toolbar).toBeVisible();
+  await expect(indent).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(editor).toBeFocused();
+  await expect.poll(async () => {
+    const response = await page.request.get(`/api/pages/e2e/${title}`);
+    return (await response.json()).lines.map((line: { text: string }) => line.text);
+  }).toEqual([title, 'A', ' B']);
+});
+
+// 編集中に入力の機器が変わる（タブレットにキーボードとマウスをつなぐなど）と、帯を出す条件も変わる。focus は
+// エディタに残ったままなので、focus の移動だけを見ていると帯が残る。条件の変化は CDP で作るので Chromium だけ。
+test('mobile browser は編集中に入力の機器の条件が変わると、帯を隠し、戻ると出し直す', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'mobile-chromium', 'hover と pointer の条件を CDP で切り替える');
+  await loginE2eAccount(page, 'toolbar-mobile-e2e');
+  const title = `toolbar-media-${testInfo.workerIndex}-${testInfo.repeatEachIndex}`;
+  await createE2ePage(page, title, ['A']);
+  await page.goto(`/e2e/${title}`);
+  await page.locator('.page-body .line-row').nth(1).tap();
+  const editor = page.locator('#editor-root .cm-content');
+  await expect(editor).toBeFocused();
+  const toolbar = page.getByRole('toolbar', { name: '編集の操作' });
+  await expect(toolbar).toBeVisible();
+
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'hover', value: 'hover' }, { name: 'pointer', value: 'fine' }] });
+  await expect(toolbar).toBeHidden();
+  await expect(editor).toBeFocused();
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'hover', value: 'none' }, { name: 'pointer', value: 'coarse' }] });
+  await expect(toolbar).toBeVisible();
+});
+

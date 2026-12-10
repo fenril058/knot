@@ -60,6 +60,7 @@ const accountNames = [
   'related-mobile-e2e',
   'bar-e2e',
   'covered-mobile-e2e',
+  'toolbar-mobile-e2e',
   'image-e2e',
   'image-mobile-e2e',
   'outline-e2e',
