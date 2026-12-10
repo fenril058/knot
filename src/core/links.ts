@@ -5,7 +5,10 @@ import { parsePageSyntax, type SyntaxNode } from './syntax.ts';
 const LINE_ID_RE = /^([0-9a-f]{24}|[0-9A-HJKMNP-TV-Z]{26})$/;
 
 type LinkTarget = { title: string; titleLc: string };
-export type PageRefs = { linkTargets: LinkTarget[]; image: string | null };
+// linkTargets はブラケットリンクとハッシュタグのリンク先。iconTargets はアイコン記法（[name.icon]）だけで参照した
+// ページで、linkTargets と重ならない。Cosense はアイコン記法の参照をページの links・関連ページ・被リンク数に
+// 数えない（#279）。
+export type PageRefs = { linkTargets: LinkTarget[]; iconTargets: LinkTarget[]; image: string | null };
 
 const HASHTAG_UNSAFE_RE = /[\s[\]#`]/;
 
@@ -21,20 +24,22 @@ function stripLineId(href: string): string {
   return splitLineId(href).target;
 }
 
+// title_lc ごとに、最初に現れた原文タイトルを残す。
+function addTarget(map: Map<string, string>, title: string): void {
+  const lc = titleLc(title);
+  if (!map.has(lc)) map.set(lc, title);
+}
+
 export function extractRefs(text: string): PageRefs {
   const targets = new Map<string, string>();
+  const icons = new Map<string, string>();
   let image: string | null = null;
-
-  const add = (title: string): void => {
-    const lc = titleLc(title);
-    if (!targets.has(lc)) targets.set(lc, title);
-  };
 
   const visit = (node: SyntaxNode): void => {
     if (node.type === 'link' && node.pathType === 'relative') {
-      add(stripLineId(node.href));
+      addTarget(targets, stripLineId(node.href));
     } else if (node.type === 'hashTag') {
-      add(node.href);
+      addTarget(targets, node.href);
     } else if (node.type === 'link' && node.pathType === 'absolute') {
       if (image === null && classifyUrl(node.href) === 'image') image = node.href;
     } else if (node.type === 'link' && node.pathType === 'root') {
@@ -42,7 +47,7 @@ export function extractRefs(text: string): PageRefs {
         image = node.href;
       }
     } else if (node.type === 'icon' && node.pathType === 'relative') {
-      add(node.path);
+      addTarget(icons, node.path);
     } else if (node.type === 'image' || node.type === 'strongImage') {
       if (image === null) image = node.src;
     }
@@ -56,7 +61,11 @@ export function extractRefs(text: string): PageRefs {
       for (const row of block.cells) for (const cell of row) for (const node of cell) visit(node);
     }
   }
-  return { linkTargets: [...targets].map(([lc, title]) => ({ title, titleLc: lc })), image };
+  return {
+    linkTargets: [...targets].map(([lc, title]) => ({ title, titleLc: lc })),
+    iconTargets: [...icons].filter(([lc]) => !targets.has(lc)).map(([lc, title]) => ({ title, titleLc: lc })),
+    image,
+  };
 }
 
 /**
