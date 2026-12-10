@@ -92,6 +92,31 @@ test('編集中に複製すると、手元の編集を含めて複製する', as
   expect(await pageLines(page, copy)).toEqual([copy, '本文の行 複製に入る編集']);
 });
 
+// 複製先のタイトルにページがあると、commit API は 409 reason: version と、複製先のページを返す。
+// 複製元の競合ではないので、タイトルが使われていることを伝え、別のタイトルを入れられるようにする（#165）。
+test('既存のタイトルへ複製すると、タイトルが使われていることを伝え、ダイアログに留まる', async ({ page }, testInfo) => {
+  await loginE2eAccount(page, 'page-menu-e2e');
+  const suffix = `${testInfo.workerIndex}-${testInfo.repeatEachIndex}`;
+  const title = `menu-duplicate-source-${suffix}`;
+  const existing = `menu-duplicate-existing-${suffix}`;
+  await createE2ePage(page, title, ['複製元の行']);
+  await createE2ePage(page, existing, ['既存の行']);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/e2e/${title}`);
+
+  await page.locator('#page-actions > summary').click();
+  await page.locator('#duplicate-button').click();
+  await page.locator('#duplicate-title').fill(existing);
+  await page.locator('#duplicate-form button[type="submit"]').click();
+  const error = page.locator('#duplicate-error');
+  await expect(error).toBeVisible();
+  await expect(error).toHaveText(`「${existing}」というページはすでにあります。別のタイトルを指定してください`);
+  await expect(error.getByRole('link', { name: existing })).toHaveAttribute('href', `/e2e/${existing}`);
+  await expect(page.locator('#duplicate-dialog')).toBeVisible();
+  await expect(page).toHaveURL(`/e2e/${title}`);
+  expect(await pageLines(page, existing)).toEqual([existing, '既存の行']);
+});
+
 type PageOperation = 'duplicate' | 'rename' | 'delete';
 
 // 編集中にページ操作を始め、手元の編集の保存を待っているあいだにダイアログを閉じ、閉じた後に追記してから、
