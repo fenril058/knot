@@ -8,7 +8,7 @@ void test('GET /:project/:title: レンダリング結果・空リンク・テ�
   const cookie = await loginAs(s);
   const project = await s.storage.ensureProject('proj', s.clock.t);
   await seedPage(s.storage, project.id, 'Beta', ['x'], s.clock.t);
-  const alphaId = await seedPage(s.storage, project.id, 'Alpha', ['see [Beta] and [Ghost]'], s.clock.t + 1);
+  await seedPage(s.storage, project.id, 'Alpha', ['see [Beta] and [Ghost]'], s.clock.t + 1);
   const res = await s.request('/proj/Alpha', {}, cookie);
   assert.equal(res.status, 200);
   const body = await res.text();
@@ -21,7 +21,6 @@ void test('GET /:project/:title: レンダリング結果・空リンク・テ�
   assert.match(body, /data-known-pages="[^"]*Beta[^"]*"/);
   // 文書のタイトルは、Cosense と同じく「ページのタイトル - プロジェクトの表示名」（#295）。
   assert.match(body, /<title>Alpha - proj<\/title>/);
-  void alphaId;
 });
 
 void test('ページが無くても、ほかのページからリンクされているリンク先は空リンクの色にしない（#285）', async () => {
