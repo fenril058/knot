@@ -4,7 +4,7 @@ import { DEFAULT_DATE_SETTINGS, formatsFromLines, parseDateSettings } from '../.
 
 void test('保存していない・壊れている設定は既定に戻す', () => {
   assert.deepEqual(DEFAULT_DATE_SETTINGS, {
-    timestampFormats: ['YYYY-MM-DD', 'YYYY-MM-DD HH:mm', 'HH:mm'],
+    timestampFormats: ['YYYY-MM-DD', '[[]YYYY-MM[]]-DD', 'YYYY-MM-DD HH:mm'],
   });
   for (const raw of [null, '', '{', 'null', '"text"', '[]']) {
     assert.deepEqual(parseDateSettings(raw), DEFAULT_DATE_SETTINGS, String(raw));

@@ -32,6 +32,7 @@ void test('Cosense のヘルプの書式の例と同じに書く', () => {
 void test('[ ] の中と \\ の後ろは記号として読まず、そのまま出す', () => {
   assert.equal(formatDate(date, '[YYYY-MM-DD] YYYY'), 'YYYY-MM-DD 2026');
   assert.equal(formatDate(date, '[[]YYYY-MM-DD[]]'), '[2026-12-09]');
+  assert.equal(formatDate(date, '[[]YYYY-MM[]]-DD'), '[2026-12]-09');
   assert.equal(formatDate(date, '\\YYYY'), 'YYYY');
   assert.equal(formatDate(date, '[a\\b]'), 'a\\b');
   // 閉じていない [ と、対のない ] は字として出す。

@@ -27,11 +27,13 @@ test('Alt + T で日時を入れ、続けて押すと書式が変わる', async 
   await page.keyboard.press('Alt+t');
   expect(await savedLines(page, title)).toEqual([title, 'memo: 2026-12-09']);
   await page.keyboard.press('Alt+t');
+  expect(await savedLines(page, title)).toEqual([title, 'memo: [2026-12]-09']);
+  await page.keyboard.press('Alt+t');
   expect(await savedLines(page, title)).toEqual([title, 'memo: 2026-12-09 07:05']);
   await page.keyboard.press('Alt+t');
-  expect(await savedLines(page, title)).toEqual([title, 'memo: 07:05']);
+  expect(await savedLines(page, title)).toEqual([title, 'memo: 2026-12-09']);
   // 入れた後に字を打てば、次は新しく入れる。
   await page.keyboard.type(' / ');
   await page.keyboard.press('Alt+t');
-  expect(await savedLines(page, title)).toEqual([title, 'memo: 07:05 / 2026-12-09']);
+  expect(await savedLines(page, title)).toEqual([title, 'memo: 2026-12-09 / 2026-12-09']);
 });
