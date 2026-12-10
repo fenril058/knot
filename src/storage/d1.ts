@@ -65,7 +65,7 @@ export interface D1Binding {
 
 const PROJECT_NAME_RE = /^[a-z0-9-]+$/;
 const MAX_PROJECT_NAME_LENGTH = 64;
-const RESERVED_PROJECT_NAMES = new Set(['api', 'login', 'files', 'assets']);
+const RESERVED_PROJECT_NAMES = new Set(['api', 'login', 'files', 'assets', 'settings']);
 const MAX_D1_VALUE_BYTES = 2_000_000;
 // The payload shares a table row with guard metadata, so leave room below D1's row-size limit.
 const MAX_D1_MUTATION_PAYLOAD_BYTES = MAX_D1_VALUE_BYTES - 4_096;

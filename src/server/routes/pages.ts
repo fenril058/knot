@@ -9,6 +9,7 @@ import { isPageSort, pageListPage } from '../views/pageList.ts';
 import { emptyPageView, linkedEmptyPages, pageViewPage, projectNotFoundPage } from '../views/pageView.ts';
 import { projectIndexPage } from '../views/projectIndex.ts';
 import { searchResultsPage } from '../views/searchPage.ts';
+import { settingsPage } from '../views/settingsPage.ts';
 
 // プロジェクトのトップの並び替え（#291）。Cosense と同じく、選んだ並び替えをプロジェクトごとにブラウザへ残す。
 // ページを開いた時から選んだ順で描けるよう、localStorage ではなく、そのプロジェクトの path の cookie に残す。
@@ -26,6 +27,9 @@ export function registerPageRoutes(app: Hono<ApiEnv>, deps: ApplicationDeps): vo
   const now = deps.now ?? ((): number => Math.floor(Date.now() / 1000));
 
   app.get('/', async (c) => c.html(projectIndexPage(await deps.storage.listProjects())));
+
+  // 設定の画面（#394）。プロジェクトの path より先に置く。settings はプロジェクト名の予約語。
+  app.get('/settings', (c) => c.html(settingsPage()));
 
   app.get('/:project', async (c) => {
     const project = await deps.storage.getProject(c.req.param('project'));

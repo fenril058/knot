@@ -66,6 +66,7 @@ const accountNames = [
   'image-e2e',
   'image-mobile-e2e',
   'date-e2e',
+  'settings-e2e',
   'outline-e2e',
 ];
 for (const name of accountNames) {

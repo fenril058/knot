@@ -11,6 +11,7 @@ export default defineConfig({
     'related-pages': 'src/client/relatedPages/main.ts',
     'status-bar': 'src/client/statusBar/main.ts',
     'image-modal': 'src/client/imageModal/main.ts',
+    settings: 'src/client/settings/main.ts',
   },
   output: { dir: 'public/build', format: 'esm', sourcemap: true, minify: true },
   platform: 'browser',

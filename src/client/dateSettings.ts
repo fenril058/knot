@@ -39,3 +39,17 @@ export function loadDateSettings(): DateSettings {
     return DEFAULT_DATE_SETTINGS;
   }
 }
+
+// 設定の画面（#394）の書式の欄。1 行に 1 つで、空の行は除く。行の前後の空白は書式の一部として残す。
+export function formatsFromLines(text: string): string[] {
+  return text.split('\n').filter(isFormat);
+}
+
+// localStorage が使えないときは投げる。設定の画面がそれを伝える。
+export function saveDateSettings(settings: DateSettings): void {
+  window.localStorage.setItem(DATE_SETTINGS_KEY, JSON.stringify(settings));
+}
+
+export function resetDateSettings(): void {
+  window.localStorage.removeItem(DATE_SETTINGS_KEY);
+}
