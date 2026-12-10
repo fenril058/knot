@@ -23,7 +23,8 @@ test('設定の画面で変えた書式と順序で日時を入れ、既定に�
   await page.getByRole('link', { name: '設定' }).click();
   await expect(page).toHaveURL(/\/settings$/u);
   const stampFormats = page.getByLabel('書式（1 行に 1 つ）');
-  await expect(stampFormats).toHaveValue('YYYY-MM-DD\nYYYY-MM-DD HH:mm\nHH:mm');
+  await expect(stampFormats).toHaveValue('YYYY-MM-DD\n[[]YYYY-MM[]]-DD\nYYYY-MM-DD HH:mm');
+  await expect(page.locator('#timestamp-formats-preview li')).toHaveText(['2026-12-09', '[2026-12]-09', '2026-12-09 07:05']);
 
   // 空の行は除く。[[] と []] は [ と ] になる（moment.js の書き方）。
   await stampFormats.fill('HH:mm\n\n[[]YYYY-MM-DD[]]');
@@ -42,7 +43,7 @@ test('設定の画面で変えた書式と順序で日時を入れ、既定に�
   await expect(stampFormats).toHaveValue('HH:mm\n[[]YYYY-MM-DD[]]');
   await page.getByRole('button', { name: '既定に戻す' }).click();
   await expect(page.getByRole('status')).toHaveText('既定に戻しました。');
-  await expect(stampFormats).toHaveValue('YYYY-MM-DD\nYYYY-MM-DD HH:mm\nHH:mm');
+  await expect(stampFormats).toHaveValue('YYYY-MM-DD\n[[]YYYY-MM[]]-DD\nYYYY-MM-DD HH:mm');
   await page.reload();
-  await expect(stampFormats).toHaveValue('YYYY-MM-DD\nYYYY-MM-DD HH:mm\nHH:mm');
+  await expect(stampFormats).toHaveValue('YYYY-MM-DD\n[[]YYYY-MM[]]-DD\nYYYY-MM-DD HH:mm');
 });
