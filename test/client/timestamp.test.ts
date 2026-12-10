@@ -6,8 +6,11 @@ import { timestamp, timestampTransaction } from '../../src/client/editor/cm/time
 const formats = ['YYYY-MM-DD', 'YYYY-MM-DD HH:mm', 'HH:mm'];
 const date = new Date(2026, 11, 9, 7, 5);
 
+// 編集画面と同じく複数の選択を許す（cm/lineWysiwyg.ts）。
 function stateWith(doc: string, selection: EditorSelection): EditorState {
-  return EditorState.create({ doc, selection, extensions: timestamp({ formats: () => formats }) });
+  return EditorState.create({
+    doc, selection, extensions: [EditorState.allowMultipleSelections.of(true), timestamp({ formats: () => formats })],
+  });
 }
 
 function press(state: EditorState, at = date): EditorState {
@@ -50,4 +53,15 @@ void test('入れた後に字を打つか caret を動かすと、次に押し�
 
 void test('書式が無ければ何もしない', () => {
   assert.equal(timestampTransaction(stateWith('Page', EditorSelection.single(4)), [], date), null);
+});
+
+void test('複数の選択のそれぞれに日時を入れ、続けて押すとそれぞれを入れ直す', () => {
+  const selection = EditorSelection.create([EditorSelection.range(5, 8), EditorSelection.range(9, 12)], 1);
+  let state = press(stateWith('Page\naaa bbb', selection));
+  assert.equal(state.doc.toString(), 'Page\n2026-12-09 2026-12-09');
+  assert.deepEqual(state.selection.ranges.map((range) => [range.from, range.to]), [[15, 15], [26, 26]]);
+  assert.equal(state.selection.mainIndex, 1);
+  state = press(state);
+  assert.equal(state.doc.toString(), 'Page\n2026-12-09 07:05 2026-12-09 07:05');
+  assert.equal(state.selection.ranges.length, 2);
 });
