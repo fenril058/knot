@@ -24,8 +24,6 @@ export function validateOps(lines: Line[], ops: LineOp[]): void {
   const ids = new Set(lines.map((l) => l.id));
   for (const op of ops) {
     if (op.type === 'insert') {
-      // _head は先頭への挿入のアンカーなので、行の ID にはできない（#390）。
-      if (op.id === '_head') throw new OpsError('reserved line id: _head');
       if (ids.has(op.id)) throw new OpsError(`duplicate line id: ${op.id}`);
       if (op.after !== '_head' && !ids.has(op.after)) {
         throw new OpsError(`missing anchor line: ${op.after}`);

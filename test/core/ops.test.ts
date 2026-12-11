@@ -16,12 +16,11 @@ void test('既存 ID と重複する insert は OpsError', () => {
   );
 });
 
-// _head は「先頭に入れる」を表すアンカーなので、行の ID にすると、その行の後ろへの insert が先頭に入る（#390）。
-void test('_head を ID にする insert は OpsError', () => {
-  assert.throws(
-    () => validateOps([line('a')], [{ type: 'insert', id: '_head', after: 'a', text: 't' }]),
-    OpsError,
-  );
+// _head を行の ID にする insert は、新しいコミットの入口（commit API と import）で拒否する（#390）。
+// validateOps は保存済みのコミットの再生（ページの履歴、エディタ）にも使うので、ここでは拒否しない。
+// 拒否すると、そうしたコミットを含むページの履歴がまるごと読めなくなる。
+void test('validateOps は _head を ID にする insert を拒否しない（保存済みのコミットを再生できる）', () => {
+  assert.doesNotThrow(() => validateOps([line('a')], [{ type: 'insert', id: '_head', after: 'a', text: 't' }]));
 });
 
 void test('存在しない行への update は OpsError', () => {

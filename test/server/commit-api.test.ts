@@ -198,6 +198,26 @@ void test('クライアント不正は 400', async () => {
   assert.equal(noJson.status, 400);
 });
 
+// _head は先頭への挿入のアンカーなので、行の ID にすると、コミットを再生した本文が保存した本文と食い違う（#390）。
+void test('_head を行の ID にする insert は 400 で、ページを作らない・変えない', async () => {
+  const { s, post } = await setup();
+  const create = await post('Reserved', {
+    commitId: ulid(), baseVersion: 0, ops: [{ type: 'insert', id: '_head', after: '_head', text: 'Reserved' }],
+  });
+  assert.equal(create.status, 400);
+  const project = await s.storage.getProject('proj');
+  assert.equal(await s.storage.getPageByTitle(project!.id, 'reserved'), null);
+
+  const titleId = ulid();
+  await post('P', { commitId: ulid(), baseVersion: 0, ops: [{ type: 'insert', id: titleId, after: '_head', text: 'P' }] });
+  const edit = await post('P', {
+    commitId: ulid(), baseVersion: 1, ops: [{ type: 'insert', id: '_head', after: titleId, text: 'body' }],
+  });
+  assert.equal(edit.status, 400);
+  const page = await s.storage.getPageByTitle(project!.id, 'p');
+  assert.deepEqual(page!.lines.map((l) => l.text), ['P']);
+});
+
 void test('新規作成の制約: baseVersion != 0 は 404、URL とタイトル不一致は 400', async () => {
   const { post } = await setup();
   const notFound = await post('Ghost', { commitId: ulid(), baseVersion: 3, ops: [{ type: 'update', id: ulid(), text: 'x' }] });
