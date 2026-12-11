@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import {
   activateEditor,
+  createE2ePage,
   deferred,
   loginE2eAccount,
   loginProjectE2e,
@@ -442,6 +443,39 @@ test('不正な回復候補があっても編集を開始できる', async ({ pa
   }, title);
   await activateEditor(page);
   await expect(page.locator('#editor-root .cm-line')).toHaveText([title]);
+});
+
+// 失敗した編集の開始を何度やり直しても、回復の記録の持ち主を覚えるキーは 1 つだけ（#177）。
+test('編集の開始を何度やり直しても、回復の記録の持ち主を覚えるキーは増えない', async ({ page }, testInfo) => {
+  await loginRecoveryE2e(page);
+  const title = `recovery-retries-${testInfo.workerIndex}-${testInfo.repeatEachIndex}`;
+  await createE2ePage(page, title, ['body']);
+  let fetchCount = 0;
+  await page.route(
+    (url) => url.pathname === `/api/pages/e2e/${title}` && url.searchParams.has('pageId'),
+    async (route) => {
+      fetchCount += 1;
+      if (fetchCount <= 2) {
+        await route.fulfill({ status: 500, contentType: 'text/plain', body: 'simulated activation failure' });
+        return;
+      }
+      await route.continue();
+    },
+  );
+
+  await page.goto(`/e2e/${title}`);
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    await startEditing(page);
+    await expect.poll(() => fetchCount).toBe(attempt);
+    await expect(page.locator('#save-status')).toHaveText('エラー');
+    await expect(page.locator('#editor-root .cm-editor')).toHaveCount(0);
+  }
+  await activateEditor(page);
+  expect(fetchCount).toBe(3);
+
+  const ownershipKeys = await page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith('knot:pending:')));
+  expect(ownershipKeys).toHaveLength(1);
+  expect(ownershipKeys[0]).not.toContain('/editor:');
 });
 
 test('sessionStorage が使えないときは保存状態を正しく示し、手動で草稿を復元できる', async ({ page }) => {
