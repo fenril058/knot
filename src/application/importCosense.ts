@@ -9,7 +9,7 @@ import {
   type AttachmentImportSummary,
 } from './importAttachments.ts';
 import { releaseAttachmentClaims } from './attachments.ts';
-import { validateImportLines } from './importValidation.ts';
+import { validateImportPages } from './importValidation.ts';
 import type {
   Actor,
   AttachmentRepository,
@@ -48,6 +48,8 @@ export type ImportSummary = {
 
 export async function importCosense(storage: ImportRepository, data: unknown, options: ImportOptions): Promise<ImportSummary> {
   const exp = parseExportFile(data);
+  // 入力だけで決まる不正は、何かを書く前に、ここで全ページについて拒否する（#130）。
+  validateImportPages(exp);
   const now = options.now ?? Math.floor(Date.now() / 1000);
   const onConflict = options.onConflict ?? 'skip';
   const project = await storage.ensureProject(options.projectName, now);
@@ -102,7 +104,6 @@ export async function importCosense(storage: ImportRepository, data: unknown, op
         actorId,
       });
     }
-    validateImportLines(page.title, lines);
     if (onConflict === 'skip' && await storage.getPageByTitle(project.id, titleLc(page.title)) !== null) {
       summary.skipped++;
       continue;
