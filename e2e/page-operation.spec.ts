@@ -147,6 +147,7 @@ test('閉じて開き直した直後に閉じた操作の失敗が届いても�
     window.fetch = (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       if (!url.endsWith('/rename')) return original(input, init);
+      Reflect.set(window, 'renameCalls', Number(Reflect.get(window, 'renameCalls') ?? 0) + 1);
       return new Promise((_resolve, reject) => {
         Reflect.set(window, 'failRename', () => reject(new TypeError('network')));
       });
@@ -165,6 +166,10 @@ test('閉じて開き直した直後に閉じた操作の失敗が届いても�
   await expect(page.locator('#rename-dialog')).toBeVisible();
   await expect(page.locator('#rename-form button[type="submit"]')).toBeEnabled();
   await expect(page.locator('#rename-error')).toBeHidden();
+  // 遅れて届いた古い close イベントで、開き直した回の操作を止めない。
+  await waitLongerThanARoundTrip();
+  await page.locator('#rename-form button[type="submit"]').click();
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, 'renameCalls'))).toBe(2);
 });
 
 test('リネームが失敗したら理由を出し、もう一度送ればリネームできる', async ({ page }, testInfo) => {
@@ -199,6 +204,14 @@ test('複製の後の画面の移動が取りやめになっても、ダイア�
   await waitLongerThanARoundTrip();
   await expect(page).toHaveURL(`/e2e/${title}`);
   await expect(page.locator('#duplicate-form button[type="submit"]')).toBeDisabled();
+  // 開き直すまでは、フォームを送っても複製しない。
+  let laterWrites = 0;
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/commits')) laterWrites += 1;
+  });
+  await requestSubmit(page, 'duplicate');
+  await waitLongerThanARoundTrip();
+  expect(laterWrites).toBe(0);
 
   await page.locator('#duplicate-dialog [data-dialog-close]').click();
   await openDialog(page, 'duplicate');
@@ -206,4 +219,41 @@ test('複製の後の画面の移動が取りやめになっても、ダイア�
   await page.locator('#duplicate-title').fill(`${title}-second`);
   await page.locator('#duplicate-form button[type="submit"]').click();
   await expect(page).toHaveURL(`/e2e/${title}-second`);
+});
+
+// 戻した後の画面の読み直しが取りやめになっても、履歴を開き直せばまた戻せる。開き直すまでは戻さない。
+test('履歴を戻した後の読み直しが取りやめになっても、履歴を開き直せばまた戻せる', async ({ page }, testInfo) => {
+  const title = await openPage(page, 'op-cancelled-reload', testInfo);
+  const update = await page.request.post(`/api/knot/pages/e2e/${title}/commits`, {
+    headers: { 'X-Knot-Client': 'e2e' },
+    data: { commitId: `${title}-v2`, baseVersion: 1, ops: [{ type: 'update', id: `${title}-line-1`, text: '書き換えた本文' }] },
+  });
+  expect(update.ok()).toBe(true);
+  await page.route((url) => url.pathname === `/e2e/${title}`, (route) => route.abort('aborted'));
+  let restores = 0;
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === `/api/knot/pages/e2e/${title}/commits`) restores += 1;
+  });
+
+  await page.locator('#page-actions > summary').click();
+  await page.locator('#history-button').click();
+  await expect(page.locator('#history-controls')).toBeVisible();
+  await page.locator('#history-slider').focus();
+  await page.keyboard.press('Home');
+  const restored = page.waitForResponse((response) =>
+    response.request().method() === 'POST' && new URL(response.url()).pathname === `/api/knot/pages/e2e/${title}/commits`);
+  await page.locator('#history-restore').click();
+  expect((await restored).ok()).toBe(true);
+  await waitLongerThanARoundTrip();
+  await expect(page).toHaveURL(`/e2e/${title}`);
+  await page.locator('#history-form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+  await waitLongerThanARoundTrip();
+  expect(restores).toBe(1);
+
+  await page.locator('#history-dialog [data-dialog-close]').click();
+  await page.locator('#history-button').click();
+  await expect(page.locator('#history-meta')).toContainText('版 3 / 3');
+  await page.locator('#history-slider').focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.locator('#history-restore')).toBeEnabled();
 });

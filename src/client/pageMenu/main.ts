@@ -166,7 +166,7 @@ function abandoned(elements: DialogElements, signal: AbortSignal): boolean {
 // - 操作を始めてから応答が届くまでは、ダイアログを閉じて開き直しても、同じフォームの次の操作を始めない
 //   （同じ書き込みを並列に送らない）。その間は送信のボタンを押せなくする。
 // - 失敗して終わったら、もう一度送れる。画面を移り始めたら押せないままにし、移るのが取りやめになったら、
-//   ダイアログを開き直せば押せる。
+//   ダイアログを開き直せば押せる。押せないあいだは、フォームの submit（requestSubmit など）でも始めない。
 const dialogSessions = new Map<HTMLDialogElement, AbortController>();
 const pendingOperations = new Set<HTMLDialogElement>();
 
@@ -180,7 +180,11 @@ function openOperationDialog(elements: DialogElements): void {
   dialogSessions.get(elements.dialog)?.abort();
   const session = new AbortController();
   dialogSessions.set(elements.dialog, session);
-  elements.dialog.addEventListener('close', () => session.abort(), { once: true });
+  // 前の回に閉じたときの close イベントが、開き直した後に届くことがある。そのときダイアログは開いているので、
+  // この回は止めない。この回を止めたら、この listener も外れる。
+  elements.dialog.addEventListener('close', () => {
+    if (!elements.dialog.open) session.abort();
+  }, { signal: session.signal });
   elements.error.hidden = true;
   submitButton(elements).disabled = pendingOperations.has(elements.dialog);
   elements.dialog.showModal();
@@ -189,8 +193,8 @@ function openOperationDialog(elements: DialogElements): void {
 // run は、画面を移り始めたら true を返す。
 function startOperation(elements: DialogElements, run: (signal: AbortSignal) => Promise<boolean | void>): void {
   const signal = dialogSessions.get(elements.dialog)?.signal;
-  if (signal === undefined || abandoned(elements, signal) || pendingOperations.has(elements.dialog)) return;
   const submit = submitButton(elements);
+  if (signal === undefined || abandoned(elements, signal) || pendingOperations.has(elements.dialog) || submit.disabled) return;
   pendingOperations.add(elements.dialog);
   submit.disabled = true;
   elements.error.hidden = true;
@@ -438,7 +442,8 @@ const finishRestore = (): void => {
 
 history.form.addEventListener('submit', (event) => {
   event.preventDefault();
-  if (restoring) return;
+  // 戻すボタンを押せないあいだは、フォームの submit（requestSubmit など）でも戻さない。
+  if (restoring || historyRestore.disabled) return;
   history.error.hidden = true;
   const selected = selectedHistoryVersion();
   const latest = historyVersions.at(-1);
@@ -471,6 +476,8 @@ history.form.addEventListener('submit', (event) => {
         if (response.status === 409) return showError(history, signal, '他の編集と競合しました。履歴を開き直してください');
         return showError(history, signal, await errorMessage(response));
       }
+      // 読み直すまで戻すボタンは押せないままにする。読み直しが取りやめになったら、履歴を開き直せば押せる。
+      restoring = false;
       window.location.reload();
     } catch {
       finishRestore();
