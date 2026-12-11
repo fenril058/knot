@@ -191,6 +191,20 @@ void test('不正な JSON と重複行 ID は拒否する', async () => {
   await storage.close();
 });
 
+// _head は先頭への挿入のアンカーなので、行の ID にすると、コミットを再生した本文が保存した本文と食い違う（#390）。
+void test('行 ID に _head を持つページは拒否する', async () => {
+  const { storage } = makeStorage();
+  const data = fixture();
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  const titleLine = data.pages[0]!.lines[0] as Exclude<CosenseLine, string>;
+  data.pages[0]!.lines[0] = { ...titleLine, id: '_head' };
+  await assert.rejects(importCosense(storage, data, { projectName: 'sandbox' }), StorageError);
+  const project = await storage.getProject('sandbox');
+  assert.ok(project);
+  assert.equal(await storage.getPageByTitle(project.id, 'メタデータ付きページ'), null);
+  await storage.close();
+});
+
 void test('同名別 ID の imported Actor は統合せず、本文の userId を Actor ID として保つ', async () => {
   const { db, storage } = makeStorage();
   const now = 1700000000;

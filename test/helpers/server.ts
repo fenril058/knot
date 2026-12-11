@@ -1,3 +1,4 @@
+import type { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
 import { openDatabase } from '../../src/storage/db.ts';
 import { SqliteStorage } from '../../src/storage/sqlite.ts';
@@ -12,6 +13,8 @@ import { ulid } from '../../src/core/id.ts';
 export type TestServer = {
   app: Hono<ApiEnv>;
   storage: Storage;
+  // 保存済みのデータを API を通さずに用意するテストのため。
+  db: DatabaseSync;
   clock: { t: number; now: () => number };
   addAccount(name: string, password: string, isAdmin?: boolean): Promise<AddAccountResult>;
   login(name: string, password: string): Promise<string>;
@@ -22,7 +25,8 @@ export async function makeServer(
   overrides?: Partial<ServerConfig>,
   deps?: { fetchFn?: typeof fetch },
 ): Promise<TestServer> {
-  const storage: Storage = new SqliteStorage(openDatabase(':memory:'));
+  const db = openDatabase(':memory:');
+  const storage: Storage = new SqliteStorage(db);
   const clock = { t: 1_700_000_000, now: (): number => clock.t };
   const config = { ...defaultConfig(overrides?.dataDir ?? '/nonexistent'), secureCookie: false, ...overrides };
   const app = createApp({ storage, config, now: clock.now, fetchFn: deps?.fetchFn });
@@ -58,7 +62,7 @@ export async function makeServer(
     return setCookie.split(';')[0]!;
   };
 
-  return { app, storage, clock, addAccount, login, request };
+  return { app, storage, db, clock, addAccount, login, request };
 }
 
 export async function loginAs(
