@@ -33,7 +33,10 @@ async function errorMessage(response: Response): Promise<string> {
   }
 }
 
-function showError(elements: DialogElements, message: string): void {
+// やめた操作（signal）の失敗は出さない。ダイアログの要素は開き直しても同じなので、出すと開き直した
+// ダイアログの表示に混ざる（#335）。
+function showError(elements: DialogElements, signal: AbortSignal, message: string): void {
+  if (abandoned(elements, signal)) return;
   elements.error.textContent = message;
   elements.error.hidden = false;
 }
@@ -41,19 +44,22 @@ function showError(elements: DialogElements, message: string): void {
 // 複製先のタイトルにページがあると、commit API は 409 reason: version と、そのタイトルのページを返す（#165）。
 // 返ったページは複製元ではないので、rename / delete の競合の案内（showConflict）は使わない。
 // 他の 409 は応答の message か既定の文にする。
-async function showDuplicateError(elements: DialogElements, response: Response, project: string): Promise<void> {
-  if (response.status !== 409) return showError(elements, await errorMessage(response));
+async function showDuplicateError(
+  elements: DialogElements, signal: AbortSignal, response: Response, project: string,
+): Promise<void> {
+  if (response.status !== 409) return showError(elements, signal, await errorMessage(response));
   let body: { reason?: unknown; page?: { title?: unknown } };
   try {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     body = await response.json() as typeof body;
   } catch {
-    return showError(elements, `操作に失敗しました（${response.status}）`);
+    return showError(elements, signal, `操作に失敗しました（${response.status}）`);
   }
   const existing = body?.page?.title;
   if (body?.reason !== 'version' || typeof existing !== 'string') {
-    return showError(elements, `操作に失敗しました（${response.status}）`);
+    return showError(elements, signal, `操作に失敗しました（${response.status}）`);
   }
+  if (abandoned(elements, signal)) return;
   const link = document.createElement('a');
   link.href = pageHref(project, existing);
   link.textContent = existing;
@@ -64,7 +70,7 @@ async function showDuplicateError(elements: DialogElements, response: Response, 
 }
 
 async function showConflict(
-  elements: DialogElements, response: Response, project: string, pageId: string, displayedTitle: string,
+  elements: DialogElements, signal: AbortSignal, response: Response, project: string, pageId: string, displayedTitle: string,
 ): Promise<void> {
   const fallback = '他の編集と競合しました。ダイアログを閉じて、ページ一覧で操作対象の状態を確認してください';
   let body: { reason?: unknown; page?: { id?: unknown; title?: unknown; lines?: unknown } };
@@ -72,19 +78,20 @@ async function showConflict(
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     body = await response.json() as typeof body;
   } catch {
-    return showError(elements, fallback);
+    return showError(elements, signal, fallback);
   }
   if (body?.reason === 'title') {
-    return showError(elements, '指定したタイトルはすでに使われています。別のタイトルを指定してください');
+    return showError(elements, signal, '指定したタイトルはすでに使われています。別のタイトルを指定してください');
   }
   const page = body?.page;
   if (body?.reason !== 'version' || page?.id !== pageId || typeof page.title !== 'string' || !Array.isArray(page.lines)) {
-    return showError(elements, fallback);
+    return showError(elements, signal, fallback);
   }
   // pageToJson は deleted を返さず、pageMutations は 0 行を削除済みとして扱う。
   if (page.lines.length === 0) {
-    return showError(elements, '他の編集と競合しました。このページは削除されています');
+    return showError(elements, signal, '他の編集と競合しました。このページは削除されています');
   }
+  if (abandoned(elements, signal)) return;
 
   const link = document.createElement('a');
   link.href = pageHref(project, page.title);
@@ -153,6 +160,57 @@ function abandoned(elements: DialogElements, signal: AbortSignal): boolean {
   return signal.aborted || !elements.dialog.open;
 }
 
+// 複製・リネーム・削除のダイアログの操作（#335）。
+// - ダイアログを開くたびに、その回の signal を作る。閉じるか開き直したら止め、止めた操作の応答は、失敗の表示にも
+//   画面の移動にも使わない。close イベントは閉じた後の task で届くので、開き直したときにもここで止める。
+// - 操作を始めてから応答が届くまでは、ダイアログを閉じて開き直しても、同じフォームの次の操作を始めない
+//   （同じ書き込みを並列に送らない）。その間は送信のボタンを押せなくする。
+// - 失敗して終わったら、もう一度送れる。画面を移り始めたら押せないままにし、移るのが取りやめになったら、
+//   ダイアログを開き直せば押せる。押せないあいだは、フォームの submit（requestSubmit など）でも始めない。
+const dialogSessions = new Map<HTMLDialogElement, AbortController>();
+const pendingOperations = new Set<HTMLDialogElement>();
+
+function submitButton(elements: DialogElements): HTMLButtonElement {
+  const button = elements.form.querySelector('button[type="submit"]');
+  if (!(button instanceof HTMLButtonElement)) throw new Error(`${elements.form.id} has no submit button`);
+  return button;
+}
+
+function openOperationDialog(elements: DialogElements): void {
+  dialogSessions.get(elements.dialog)?.abort();
+  const session = new AbortController();
+  dialogSessions.set(elements.dialog, session);
+  // 前の回に閉じたときの close イベントが、開き直した後に届くことがある。そのときダイアログは開いているので、
+  // この回は止めない。この回を止めたら、この listener も外れる。
+  elements.dialog.addEventListener('close', () => {
+    if (!elements.dialog.open) session.abort();
+  }, { signal: session.signal });
+  elements.error.hidden = true;
+  submitButton(elements).disabled = pendingOperations.has(elements.dialog);
+  elements.dialog.showModal();
+}
+
+// run は、画面を移り始めたら true を返す。
+function startOperation(elements: DialogElements, run: (signal: AbortSignal) => Promise<boolean | void>): void {
+  const signal = dialogSessions.get(elements.dialog)?.signal;
+  const submit = submitButton(elements);
+  if (signal === undefined || abandoned(elements, signal) || pendingOperations.has(elements.dialog) || submit.disabled) return;
+  pendingOperations.add(elements.dialog);
+  submit.disabled = true;
+  elements.error.hidden = true;
+  void run(signal).catch(() => false).then((leaving) => {
+    pendingOperations.delete(elements.dialog);
+    if (leaving !== true) submit.disabled = false;
+  });
+}
+
+// やめた操作の応答では、画面を移らない。移り始めたら true を返す。
+function leave(elements: DialogElements, signal: AbortSignal, href: string): boolean {
+  if (abandoned(elements, signal)) return false;
+  window.location.assign(href);
+  return true;
+}
+
 // 操作するページの版とタイトル。編集中なら、手元の編集を保存し終えるのを待ち、その版とタイトルを
 // 使う（#192）。保存できない状態なら、理由の文で reject する。編集していなければ閲覧表示の値を使う。
 async function currentPage(signal: AbortSignal): Promise<SettledPage> {
@@ -165,7 +223,7 @@ async function settledOrShowError(elements: DialogElements, signal: AbortSignal)
     const current = await currentPage(signal);
     return abandoned(elements, signal) ? undefined : current;
   } catch (error) {
-    if (!abandoned(elements, signal)) showError(elements, error instanceof Error ? error.message : String(error));
+    showError(elements, signal, error instanceof Error ? error.message : String(error));
     return undefined;
   }
 }
@@ -208,27 +266,25 @@ pinButton.addEventListener('click', () => {
   })();
 });
 
-requireElement('#duplicate-button', HTMLButtonElement).addEventListener('click', () => duplicate.dialog.showModal());
+requireElement('#duplicate-button', HTMLButtonElement).addEventListener('click', () => openOperationDialog(duplicate));
 requireElement('#history-button', HTMLButtonElement).addEventListener('click', () => openHistory());
-requireElement('#rename-button', HTMLButtonElement).addEventListener('click', () => rename.dialog.showModal());
-requireElement('#delete-button', HTMLButtonElement).addEventListener('click', () => remove.dialog.showModal());
+requireElement('#rename-button', HTMLButtonElement).addEventListener('click', () => openOperationDialog(rename));
+requireElement('#delete-button', HTMLButtonElement).addEventListener('click', () => openOperationDialog(remove));
 for (const button of document.querySelectorAll<HTMLButtonElement>('[data-dialog-close]')) {
   button.addEventListener('click', () => button.closest('dialog')?.close());
 }
 
 duplicate.form.addEventListener('submit', (event) => {
   event.preventDefault();
-  duplicate.error.hidden = true;
   const newTitle = duplicateTitle.value.trim();
-  const signal = operationSignal(duplicate.dialog);
-  void (async () => {
+  startOperation(duplicate, async (signal) => {
     const current = await settledOrShowError(duplicate, signal);
     if (current === undefined) return;
     try {
       const sourceResponse = await fetch(`/api/pages/${encodeURIComponent(project)}/${encodeTitleForUrl(current.title)}`, {
         headers: { 'X-Knot-Client': 'page-menu' },
       });
-      if (!sourceResponse.ok) return showError(duplicate, await errorMessage(sourceResponse));
+      if (!sourceResponse.ok) return showError(duplicate, signal, await errorMessage(sourceResponse));
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion
       const source = await sourceResponse.json() as { lines: { text: string }[] };
       if (abandoned(duplicate, signal)) return;
@@ -237,20 +293,18 @@ duplicate.form.addEventListener('submit', (event) => {
         headers: { 'Content-Type': 'application/json', 'X-Knot-Client': 'page-menu' },
         body: JSON.stringify({ commitId: ulid(), baseVersion: 0, ops: duplicateOps(source.lines, newTitle, ulid) }),
       });
-      if (!response.ok) return showDuplicateError(duplicate, response, project);
-      window.location.assign(pageHref(project, newTitle));
+      if (!response.ok) return showDuplicateError(duplicate, signal, response, project);
+      return leave(duplicate, signal, pageHref(project, newTitle));
     } catch {
-      showError(duplicate, '通信に失敗しました。もう一度お試しください');
+      showError(duplicate, signal, '通信に失敗しました。もう一度お試しください');
     }
-  })();
+  });
 });
 
 rename.form.addEventListener('submit', (event) => {
   event.preventDefault();
-  rename.error.hidden = true;
   const newTitle = renameTitle.value.trim();
-  const signal = operationSignal(rename.dialog);
-  void (async () => {
+  startOperation(rename, async (signal) => {
     const current = await settledOrShowError(rename, signal);
     if (current === undefined) return;
     try {
@@ -260,21 +314,19 @@ rename.form.addEventListener('submit', (event) => {
         body: JSON.stringify({ pageId, newTitle, baseVersion: current.version, rewriteLinks: rewriteLinks.checked }),
       });
       if (!response.ok) {
-        if (response.status === 409) return showConflict(rename, response, project, pageId, current.title);
-        return showError(rename, await errorMessage(response));
+        if (response.status === 409) return showConflict(rename, signal, response, project, pageId, current.title);
+        return showError(rename, signal, await errorMessage(response));
       }
-      window.location.assign(pageHref(project, newTitle));
+      return leave(rename, signal, pageHref(project, newTitle));
     } catch {
-      showError(rename, '通信に失敗しました。もう一度お試しください');
+      showError(rename, signal, '通信に失敗しました。もう一度お試しください');
     }
-  })();
+  });
 });
 
 remove.form.addEventListener('submit', (event) => {
   event.preventDefault();
-  remove.error.hidden = true;
-  const signal = operationSignal(remove.dialog);
-  void (async () => {
+  startOperation(remove, async (signal) => {
     const current = await settledOrShowError(remove, signal);
     if (current === undefined) return;
     try {
@@ -284,14 +336,14 @@ remove.form.addEventListener('submit', (event) => {
         body: JSON.stringify({ pageId, baseVersion: current.version }),
       });
       if (!response.ok) {
-        if (response.status === 409) return showConflict(remove, response, project, pageId, current.title);
-        return showError(remove, await errorMessage(response));
+        if (response.status === 409) return showConflict(remove, signal, response, project, pageId, current.title);
+        return showError(remove, signal, await errorMessage(response));
       }
-      window.location.assign(`/${encodeURIComponent(project)}`);
+      return leave(remove, signal, `/${encodeURIComponent(project)}`);
     } catch {
-      showError(remove, '通信に失敗しました。もう一度お試しください');
+      showError(remove, signal, '通信に失敗しました。もう一度お試しください');
     }
-  })();
+  });
 });
 
 // ページの履歴（#383）。開くたびに履歴を読み直し、スライダーで版をたどる。「この版の本文に戻す」は、
@@ -306,6 +358,8 @@ const historyRestore = requireElement('#history-restore', HTMLButtonElement);
 let historyVersions: HistoryVersion[] = [];
 // 戻す操作を送ってから応答が届くまで。版を選び直しても、その間は次の操作を受け付けない。
 let restoring = false;
+// 戻し終えたら、読み込んだ履歴は古い。画面の読み直しが取りやめになっても、履歴を読み直すまでは戻さない。
+let historyOutdated = false;
 
 function selectedHistoryVersion(): HistoryVersion | undefined {
   return historyVersions[Number(historySlider.value) - 1];
@@ -341,7 +395,7 @@ function renderHistoryVersion(): void {
     if (row.kind === 'changed') item.className = 'history-changed';
     return item;
   }));
-  historyRestore.disabled = restoring || latest === undefined || sameBodyAsLatest(latest, selected);
+  historyRestore.disabled = restoring || historyOutdated || latest === undefined || sameBodyAsLatest(latest, selected);
 }
 
 historySlider.addEventListener('input', renderHistoryVersion);
@@ -354,6 +408,7 @@ const openHistory = (): void => {
   historyLines.replaceChildren();
   historyRestore.disabled = true;
   historyVersions = [];
+  historyOutdated = false;
   history.dialog.showModal();
   const signal = operationSignal(history.dialog);
   void (async () => {
@@ -365,7 +420,7 @@ const openHistory = (): void => {
         { headers: { 'X-Knot-Client': 'page-menu' } },
       );
       if (abandoned(history, signal)) return;
-      if (!response.ok) return showError(history, await errorMessage(response));
+      if (!response.ok) return showError(history, signal, await errorMessage(response));
       const versions = replayHistory(parseHistoryCommits(await response.json()));
       if (abandoned(history, signal)) return;
       historyVersions = versions;
@@ -377,7 +432,7 @@ const openHistory = (): void => {
     } catch (error) {
       if (abandoned(history, signal)) return;
       historyLoading.hidden = true;
-      showError(history, error instanceof TypeError ? '通信に失敗しました。もう一度お試しください' : '履歴を読み込めませんでした');
+      showError(history, signal, error instanceof TypeError ? '通信に失敗しました。もう一度お試しください' : '履歴を読み込めませんでした');
     }
   })();
 };
@@ -390,7 +445,8 @@ const finishRestore = (): void => {
 
 history.form.addEventListener('submit', (event) => {
   event.preventDefault();
-  if (restoring) return;
+  // 戻すボタンを押せないあいだは、フォームの submit（requestSubmit など）でも戻さない。
+  if (restoring || historyRestore.disabled) return;
   history.error.hidden = true;
   const selected = selectedHistoryVersion();
   const latest = historyVersions.at(-1);
@@ -420,13 +476,16 @@ history.form.addEventListener('submit', (event) => {
       }
       if (!response.ok) {
         finishRestore();
-        if (response.status === 409) return showError(history, '他の編集と競合しました。履歴を開き直してください');
-        return showError(history, await errorMessage(response));
+        if (response.status === 409) return showError(history, signal, '他の編集と競合しました。履歴を開き直してください');
+        return showError(history, signal, await errorMessage(response));
       }
+      // 読み直すまで戻すボタンは押せないままにする。読み直しが取りやめになったら、履歴を開き直せば押せる。
+      restoring = false;
+      historyOutdated = true;
       window.location.reload();
     } catch {
       finishRestore();
-      showError(history, '通信に失敗しました。もう一度お試しください');
+      showError(history, signal, '通信に失敗しました。もう一度お試しください');
     }
   })();
 });

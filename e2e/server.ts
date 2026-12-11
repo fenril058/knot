@@ -68,6 +68,7 @@ const accountNames = [
   'date-e2e',
   'settings-e2e',
   'outline-e2e',
+  'page-operation-e2e',
 ];
 for (const name of accountNames) {
   await storage.addAccount(
