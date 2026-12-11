@@ -223,6 +223,20 @@ void test('孤立したサロゲートを含む行 ID は、前のページを�
   await storage.close();
 });
 
+void test('利用者の一覧や表示名が null なら、無いものとして取り込む', async () => {
+  const { storage } = makeStorage();
+  const withNullDisplayName = fixture();
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  withNullDisplayName.users![0] = { id: '5f1a2b3c4d5e6f7a8b9c0d1e', name: 'alice', displayName: null as unknown as string };
+  await importCosense(storage, withNullDisplayName, { projectName: 'sandbox' });
+  assert.equal((await storage.getActorById('5f1a2b3c4d5e6f7a8b9c0d1e'))?.displayName, 'alice');
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  const withNullUsers = { ...fixture(), users: null as unknown as undefined };
+  const summary = await importCosense(storage, withNullUsers, { projectName: 'other' });
+  assert.equal(summary.users, 0);
+  await storage.close();
+});
+
 void test('利用者の表示名が文字列でなければ、Actor を書く前に拒否する', async () => {
   const { db, storage } = makeStorage();
   const actorsBefore = actorCount(db);

@@ -63,13 +63,14 @@ export function parseExportFile(data: unknown): CosenseExport {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const raw = data as CosenseExport;
   checkOptional(raw.displayName, 'string', 'displayName');
-  if (raw.users !== undefined && !Array.isArray(raw.users)) throw new InvalidExportError('invalid export: users must be an array');
+  // null は無いものとして扱う（これまでどおり、利用者なし・表示名は名前）。
+  if (raw.users != null && !Array.isArray(raw.users)) throw new InvalidExportError('invalid export: users must be an array');
   (raw.users ?? []).forEach((user, i) => {
     if (typeof user !== 'object' || user === null || typeof user.id !== 'string' || typeof user.name !== 'string') {
       throw new InvalidExportError(`invalid export: users[${i}] must have id and name`);
     }
     // import は表示名を Actor に書くので、書き始めてから失敗しないよう、ここで形を確かめる（#130）。
-    checkOptional(user.displayName, 'string', `users[${i}].displayName`);
+    checkOptional(user.displayName ?? undefined, 'string', `users[${i}].displayName`);
   });
   raw.pages.forEach((page, i) => {
     if (typeof page !== 'object' || page === null) {
