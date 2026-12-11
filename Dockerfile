@@ -18,7 +18,8 @@ COPY src ./src
 # named volume は初回マウント時にイメージ側ディレクトリの所有権を引き継ぐため、
 # node ユーザーで init / 書き込みできるよう VOLUME 宣言より前に所有権を設定する。
 # bind mount の場合はホスト側の所有権合わせが運用者の責任（docs/ops.md 参照）。
-RUN mkdir -p /data && chown node:node /data
+# named volume は初回マウント時にこの権限を引き継ぐ。データは所有者だけが読める権限にする（#131）。
+RUN mkdir -p /data && chown node:node /data && chmod 700 /data
 USER node
 VOLUME /data
 EXPOSE 3000

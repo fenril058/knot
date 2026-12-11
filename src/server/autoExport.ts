@@ -1,6 +1,7 @@
-import { mkdir, readdir, rename, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { buildExportZip } from '../storage/exportZip.ts';
+import { OWNER_ONLY_DIR_MODE, OWNER_ONLY_FILE_MODE } from '../storage/ownerOnly.ts';
 import type { Storage } from '../storage/types.ts';
 import type { ServerConfig } from './config.ts';
 
@@ -24,11 +25,14 @@ export async function runAutoExportOnce(
     let temporaryPath: string | undefined;
     try {
       const projectDir = join(opts.dir, project.name);
-      await mkdir(projectDir, { recursive: true });
+      await mkdir(projectDir, { recursive: true, mode: OWNER_ONLY_DIR_MODE });
       const finalPath = join(projectDir, `${timestamp(now)}.zip`);
       temporaryPath = `${finalPath}.tmp`;
       const zip = await buildExportZip(storage, dataDir, project.name, now);
-      await writeFile(temporaryPath, zip);
+      // 前回の失敗で残った一時ファイルは消してから、新しく作る。既にあるファイルに書くと writeFile の mode が付かず、
+      // 書いている間も、前の権限のまま他の利用者が読める。
+      await rm(temporaryPath, { force: true });
+      await writeFile(temporaryPath, zip, { mode: OWNER_ONLY_FILE_MODE, flag: 'wx' });
       await rename(temporaryPath, finalPath);
       written.push(finalPath);
 
