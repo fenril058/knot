@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { makeServer } from '../helpers/server.ts';
 import { ulid } from '../../src/core/id.ts';
 import { seedPage } from '../helpers/pages.ts';
+import { opsHash } from '../../src/storage/hash.ts';
+import type { LineOp } from '../../src/core/ops.ts';
 
 async function setup() {
   const s = await makeServer();
@@ -246,4 +248,24 @@ void test('アイコンの繰り返し記法を含む本文を保存できる', 
   const project = await s.storage.getProject('proj');
   const page = await s.storage.getPageByTitle(project!.id, 'icons');
   assert.deepEqual(page!.lines.map((line) => line.text), ['Icons', '[alice.icon*3] と [[bob.icon*2]]']);
+});
+
+// 拒否するのは新しいコミットだけ。拒否する前に保存された _head のコミットの再送は、これまでどおり冪等に、
+// 最初に適用した版を返す（#390）。
+void test('保存済みの _head のコミットを再送すると、拒否せず最初に適用した版を返す', async () => {
+  const { s, post, account } = await setup();
+  const titleId = ulid();
+  const created = await (await post('Legacy', {
+    commitId: ulid(), baseVersion: 0, ops: [{ type: 'insert', id: titleId, after: '_head', text: 'Legacy' }],
+  })).json();
+  const legacyOps: LineOp[] = [{ type: 'insert', id: '_head', after: titleId, text: 'body' }];
+  const legacyCommitId = ulid();
+  s.db.prepare(
+    `INSERT INTO commits (id, page_id, base_version, version, actor_id, created, ops, ops_hash)
+     VALUES (?, ?, 1, 2, ?, ?, ?, ?)`,
+  ).run(legacyCommitId, created.pageId, account.actorId, s.clock.t, JSON.stringify(legacyOps), opsHash(created.pageId, 1, legacyOps));
+
+  const resend = await post('Legacy', { pageId: created.pageId, commitId: legacyCommitId, baseVersion: 1, ops: legacyOps });
+  assert.equal(resend.status, 200);
+  assert.deepEqual(await resend.json(), { version: 2, pageId: created.pageId });
 });
