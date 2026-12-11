@@ -80,6 +80,8 @@ export function registerWriteRoutes(app: Hono<ApiEnv>, deps: ApplicationDeps): v
       }
       return c.json({ deleted: true, version: result.version });
     } catch (e) {
+      if (e instanceof UnknownPageError) return jsonError(c, 404, 'not_found');
+      // 削除の commit の検査（prepareCommit）が投げるものも、これまでどおり 404 にする。
       if (e instanceof BadCommitError) return jsonError(c, 404, 'not_found');
       throw e;
     }

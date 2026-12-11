@@ -16,6 +16,7 @@ import {
 import { createCloudflareApp } from '../../src/worker/app.ts';
 import { makeStorage } from '../helpers/storage.ts';
 import { assertRenameConflictContract } from '../helpers/renameContract.ts';
+import { assertUnknownPageContract } from '../helpers/unknownPageContract.ts';
 import { assertIconReferenceContract } from '../helpers/iconReferenceContract.ts';
 
 const access = {
@@ -1211,6 +1212,15 @@ void test('D1 rename surfaces an unexpected unique constraint failure without re
     assert.equal((await storage.getPageById('target'))?.title, 'Old');
     assert.equal((await storage.getPageById('target'))?.version, 1);
     assert.equal(await tableCount(db, 'commits'), 1);
+  } finally {
+    await server.close();
+  }
+});
+
+void test('D1 rename and delete throw the same UnknownPageError for a page the project does not have', async () => {
+  const { server, db } = await testDatabase();
+  try {
+    await assertUnknownPageContract(await seedMutationProject(db), 'project-1', 'actor-1');
   } finally {
     await server.close();
   }

@@ -387,12 +387,12 @@ export async function deletePageGuarded(
   input: DeleteInput,
 ): Promise<DeleteResult> {
   const page = await repository.getPageById(input.pageId);
-  if (page === null) throw new BadCommitError(`unknown page: ${input.pageId}`);
+  if (page === null) throw new UnknownPageError(`unknown page: ${input.pageId}`);
   if (page.projectId !== input.projectId) {
-    throw new BadCommitError(`page ${input.pageId} is not in project ${input.projectId}`);
+    throw new UnknownPageError(`page ${input.pageId} is not in project ${input.projectId}`);
   }
   if (input.baseVersion !== page.version) return { kind: 'conflict', reason: 'version', page };
-  if (page.deleted) throw new BadCommitError(`unknown page: ${input.pageId}`);
+  if (page.deleted) throw new UnknownPageError(`unknown page: ${input.pageId}`);
   const result = await commitPageGuarded(repository, {
     ...input,
     commitId: ulid(input.now * 1000),
@@ -453,10 +453,10 @@ export function deletePage(
   const { projectId, pageId, baseVersion, actorId, now } = input;
   return repository.transaction((tx) => {
     const page = tx.getPageById(pageId);
-    if (page === null) throw new BadCommitError(`unknown page: ${pageId}`);
-    if (page.projectId !== projectId) throw new BadCommitError(`page ${pageId} is not in project ${projectId}`);
+    if (page === null) throw new UnknownPageError(`unknown page: ${pageId}`);
+    if (page.projectId !== projectId) throw new UnknownPageError(`page ${pageId} is not in project ${projectId}`);
     if (baseVersion !== page.version) return { kind: 'conflict', reason: 'version', page };
-    if (page.deleted) throw new BadCommitError(`unknown page: ${pageId}`);
+    if (page.deleted) throw new UnknownPageError(`unknown page: ${pageId}`);
     const ops: LineOp[] = page.lines.map((line) => ({ type: 'delete', id: line.id }));
     const result = applyCommit(tx, {
       projectId,

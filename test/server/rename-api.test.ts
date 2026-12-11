@@ -96,8 +96,11 @@ void test('不在の pageId と他プロジェクトの pageId は 404', async (
   const other = await s.storage.ensureProject('other', s.clock.t);
   const otherId = await seedPage(s.storage, other.id, 'Elsewhere', ['x'], s.clock.t + 1);
 
-  assert.equal((await rename('P', { pageId: 'missing', baseVersion: 1, newTitle: 'X' })).status, 404);
-  assert.equal((await rename('P', { pageId: otherId, baseVersion: 1, newTitle: 'X' })).status, 404);
+  for (const pageId of ['missing', otherId]) {
+    const response = await rename('P', { pageId, baseVersion: 1, newTitle: 'X' });
+    assert.equal(response.status, 404, pageId);
+    assert.deepEqual(await response.json(), { error: 'not_found' }, pageId);
+  }
   const untouched = await s.storage.getPageById(otherId);
   assert.equal(untouched!.title, 'Elsewhere');
   assert.equal(untouched!.version, 1);
