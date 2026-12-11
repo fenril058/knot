@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ulid } from '../core/id.ts';
 import { hashPassword } from '../server/password.ts';
 import { generateApiToken } from '../server/apiToken.ts';
 import { loadConfig as loadServerConfig } from '../server/config.ts';
 import { openDatabase } from '../storage/db.ts';
+import { OWNER_ONLY_DIR_MODE, OWNER_ONLY_FILE_MODE } from '../storage/ownerOnly.ts';
 import { SqliteStorage } from '../storage/sqlite.ts';
 import { importCosense } from '../application/importCosense.ts';
 import { ATTACHMENT_IMPORT_TIMEOUT_MS } from '../application/importAttachments.ts';
@@ -19,7 +20,10 @@ export class CliError extends Error {
 }
 
 function openStorage(dataDir: string): SqliteStorage {
-  return new SqliteStorage(openDatabase(join(dataDir, 'knot.db')));
+  const path = join(dataDir, 'knot.db');
+  // 新しい DB は所有者だけが読める mode で先に作る。SQLite は WAL と共有メモリのファイルを DB と同じ mode で作る。
+  if (!existsSync(path)) closeSync(openSync(path, 'a', OWNER_ONLY_FILE_MODE));
+  return new SqliteStorage(openDatabase(path));
 }
 
 const ACCOUNT_NAME_RE = /^[a-z0-9_-]+$/;
@@ -50,7 +54,8 @@ export async function runServe(dataDir: string, port: number, hostname: string):
 }
 
 export async function runInit(dataDir: string): Promise<string> {
-  mkdirSync(join(dataDir, 'files'), { recursive: true });
+  // recursive の mode は、新しく作るディレクトリ（途中のものも含む）のどれにも付く。
+  mkdirSync(join(dataDir, 'files'), { recursive: true, mode: OWNER_ONLY_DIR_MODE });
   const storage = openStorage(dataDir);
   await storage.close();
   return `initialized ${dataDir}`;

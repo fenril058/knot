@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ulid } from '../core/id.ts';
+import { OWNER_ONLY_DIR_MODE, OWNER_ONLY_FILE_MODE } from '../storage/ownerOnly.ts';
 import { StorageError, type Attachment, type AttachmentRepository } from '../storage/types.ts';
 
 export type StoreAttachmentInput = {
@@ -26,7 +27,7 @@ export function attachmentUrl(attachment: Pick<Attachment, 'id' | 'filename'>): 
 async function replaceFile(path: string, bytes: Uint8Array): Promise<void> {
   const tmp = `${path}.${randomUUID()}.tmp`;
   try {
-    await writeFile(tmp, bytes);
+    await writeFile(tmp, bytes, { mode: OWNER_ONLY_FILE_MODE });
     await rename(tmp, path);
   } finally {
     await rm(tmp, { force: true });
@@ -88,7 +89,7 @@ export async function releaseAttachmentClaims(
 
 export async function storeAttachment(input: StoreAttachmentInput): Promise<StoreAttachmentResult> {
   const sha256 = createHash('sha256').update(input.bytes).digest('hex');
-  await mkdir(input.filesDir, { recursive: true });
+  await mkdir(input.filesDir, { recursive: true, mode: OWNER_ONLY_DIR_MODE });
   const reuseClaimOwner = input.claimOwner ?? randomUUID();
   const existing = await reuseStoredAttachment(input, sha256, reuseClaimOwner);
   if (existing !== null) return existing;
