@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { UnknownPageError, type Storage } from '../../src/storage/types.ts';
+import { BadCommitError, UnknownPageError, type Storage } from '../../src/storage/types.ts';
 
-const isUnknownPage = (error: unknown): boolean => error instanceof UnknownPageError;
+// BadCommitError とは別の型なので、BadCommitError の catch には掛からない。
+const isUnknownPage = (error: unknown): boolean => error instanceof UnknownPageError && !(error instanceof BadCommitError);
 
 // 呼び出し元が指定した pageId のページがそのプロジェクトに無いとき（存在しない、別のプロジェクトにある、削除済み）、
 // rename と delete は同じ UnknownPageError を投げる（#147）。
@@ -11,7 +12,7 @@ export async function assertUnknownPageContract(storage: Storage, projectId: str
     [elsewhere.id, 'unknown-elsewhere', 'Elsewhere'],
     [projectId, 'unknown-deleted', 'Deleted'],
   ] as const) {
-    await storage.commit({
+    assert.deepEqual(await storage.commit({
       projectId: project,
       pageId,
       commitId: `${pageId}-commit`,
@@ -19,7 +20,7 @@ export async function assertUnknownPageContract(storage: Storage, projectId: str
       ops: [{ type: 'insert', id: `${pageId}-title`, after: '_head', text: title }],
       actorId,
       now: 100,
-    });
+    }), { kind: 'applied', version: 1 }, pageId);
   }
   const deleted = await storage.deletePage({ projectId, pageId: 'unknown-deleted', baseVersion: 1, actorId, now: 110 });
   assert.equal(deleted.kind, 'applied');
