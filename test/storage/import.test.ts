@@ -212,6 +212,18 @@ void test('後ろのページが入力の不正で拒否されたら、新しい
   await storage.close();
 });
 
+void test('利用者の表示名が文字列でなければ、Actor を書く前に拒否する', async () => {
+  const { db, storage } = makeStorage();
+  const actorsBefore = actorCount(db);
+  const data = fixture();
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  data.users!.push({ id: '6a2b3c4d5e6f7a8b9c0d1e2f', name: 'bob', displayName: {} as string });
+  await assert.rejects(importCosense(storage, data, { projectName: 'sandbox' }), /users\[1\]\.displayName/);
+  assert.equal(await storage.getProject('sandbox'), null);
+  assert.equal(actorCount(db), actorsBefore);
+  await storage.close();
+});
+
 void test('既存のプロジェクトへの import が入力の不正で拒否されたら、表示名もページも変えない', async () => {
   const { storage } = makeStorage();
   const existing = await storage.ensureProject('sandbox', 1);
