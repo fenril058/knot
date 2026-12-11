@@ -96,5 +96,9 @@ export function parseExportFile(data: unknown): CosenseExport {
       checkOptional(line.userId, 'string', `pages[${i}].lines[${j}].userId`);
     });
   });
-  return structuredClone(raw);
+  const parsed = structuredClone(raw);
+  // 上の検査では null を無いものとして扱った。返す値も、型のとおり null を持たないようにする。
+  if (parsed.users == null) delete parsed.users;
+  else for (const user of parsed.users) if (user.displayName == null) delete user.displayName;
+  return parsed;
 }

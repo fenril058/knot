@@ -69,6 +69,13 @@ void test('users の要素に id と name が必須', () => {
   );
 });
 
+// 型のとおり、利用者の一覧と表示名の null は、無いものとして返す。
+void test('users と users[].displayName の null は、無いものとして返す', () => {
+  assert.equal('users' in parseExportFile({ users: null, pages: [{ title: 'p', lines: ['p'] }] }), false);
+  const out = parseExportFile({ users: [{ id: 'u1', name: 'alice', displayName: null }], pages: [{ title: 'p', lines: ['p'] }] });
+  assert.deepEqual(out.users, [{ id: 'u1', name: 'alice' }]);
+});
+
 void test('ページでない要素は位置と理由つきで拒否する', () => {
   assert.throws(() => parseExportFile({ pages: ['x'] }), /pages\[0\] must be an object/);
 });
