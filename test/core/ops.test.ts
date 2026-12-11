@@ -16,6 +16,14 @@ void test('既存 ID と重複する insert は OpsError', () => {
   );
 });
 
+// _head は「先頭に入れる」を表すアンカーなので、行の ID にすると、その行の後ろへの insert が先頭に入る（#390）。
+void test('_head を ID にする insert は OpsError', () => {
+  assert.throws(
+    () => validateOps([line('a')], [{ type: 'insert', id: '_head', after: 'a', text: 't' }]),
+    OpsError,
+  );
+});
+
 void test('存在しない行への update は OpsError', () => {
   assert.throws(() => validateOps([line('a')], [{ type: 'update', id: 'zz', text: 't' }]), OpsError);
 });
