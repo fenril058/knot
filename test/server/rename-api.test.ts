@@ -8,11 +8,12 @@ async function setup() {
   await s.addAccount('alice', 'pw12345678');
   const cookie = await s.login('alice', 'pw12345678');
   const project = await s.storage.ensureProject('proj', s.clock.t);
-  const rename = (title: string, body: unknown) =>
-    s.request(`/api/knot/pages/proj/${encodeURIComponent(title)}/rename`, {
+  // body が undefined なら、body も Content-Type も付けずに送る。
+  const rename = (title: string, body: unknown, projectName = 'proj') =>
+    s.request(`/api/knot/pages/${projectName}/${encodeURIComponent(title)}/rename`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
+      headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
     }, cookie);
   return { s, project, cookie, rename };
 }
@@ -69,6 +70,7 @@ void test('rename は pageId と非負整数の baseVersion と newTitle を必�
   const pageId = await seedPage(s.storage, project.id, 'P', ['x'], s.clock.t);
 
   for (const body of [
+    undefined,
     {},
     { baseVersion: 1, newTitle: 'X' },
     { pageId, newTitle: 'X' },
@@ -157,4 +159,18 @@ void test('他クライアントが先に削除した場合も最新 snapshot �
   assert.equal(conflict.reason, 'version');
   assert.equal(conflict.page.id, pageId);
   assert.equal(conflict.page.version, 2);
+
+  // 409 の body の version をそのまま再送すると、版は合うが削除済みなので 404 になる。
+  const resent = await rename('Doomed', { pageId, baseVersion: conflict.page.version, newTitle: 'Renamed' });
+  assert.equal(resent.status, 404);
+  assert.deepEqual(await resent.json(), { error: 'not_found' });
+  const current = await s.storage.getPageById(pageId);
+  assert.equal(current!.deleted, true);
+  assert.equal(current!.title, 'Doomed');
+  assert.equal(current!.version, 2);
+});
+
+void test('存在しない project は rename の body より先に 404 になる', async () => {
+  const { rename } = await setup();
+  assert.equal((await rename('Doomed', undefined, 'missing')).status, 404);
 });
