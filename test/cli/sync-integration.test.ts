@@ -17,6 +17,7 @@ import { seedPage } from '../helpers/pages.ts';
 import { contentHash } from '../../src/cli/sync/canonical.ts';
 import { runSync } from '../../src/cli/sync/commands.ts';
 import { loadState, saveState } from '../../src/cli/sync/state.ts';
+import { importCosense } from '../../src/application/importCosense.ts';
 
 type Env = {
   storage: Storage;
@@ -982,5 +983,34 @@ void test('status --remote: リモート側の new / changed / deleted を表示
     const result = await runSync(['status', '--dir', env.dir, '--remote']);
     assert.equal(result.exitCode, 0);
     assert.match(result.output, /remote-new:\s+Fresh/);
+  } finally { env.close(); }
+});
+
+// Cosense の import は外部のページ ID を文字列のまま受け入れるので、Object.prototype の名前と同じ ID も sync に届く（#122）。
+void test('pull: Object.prototype の名前と同じページ ID も、別々のページとして追跡する', async () => {
+  const env = await makeEnv();
+  try {
+    const ids = ['__proto__', 'constructor', 'toString', '0123456789abcdef01234567'];
+    await importCosense(env.storage, {
+      pages: ids.map((id, index) => ({ id, title: `Page ${index}`, lines: [`Page ${index}`, `body of ${id}`] })),
+    }, { projectName: 'notes', now: env.clock.t });
+
+    const first = await runSync(['pull', '--dir', env.dir]);
+    assert.equal(first.exitCode, 0, first.output);
+    for (const [index, id] of ids.entries()) {
+      assert.equal(readFileSync(join(env.dir, `Page ${index}.txt`), 'utf8'), `Page ${index}\nbody of ${id}\n`);
+    }
+    const state = loadState(env.dir);
+    assert.deepEqual(Object.keys(state.pages).toSorted(), ids.toSorted());
+    for (const [index, id] of ids.entries()) {
+      assert.equal(Object.hasOwn(state.pages, id), true, id);
+      assert.equal(state.pages[id]!.filename, `Page ${index}.txt`, id);
+    }
+
+    // 2 回目は何も変えず、status も差分なし。
+    const second = await runSync(['pull', '--dir', env.dir]);
+    assert.equal(second.exitCode, 0, second.output);
+    assert.deepEqual(loadState(env.dir), state);
+    assert.equal((await runSync(['status', '--dir', env.dir, '--remote'])).output, 'clean');
   } finally { env.close(); }
 });

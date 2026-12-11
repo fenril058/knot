@@ -28,11 +28,18 @@ function isPageState(value: unknown): value is PageState {
     && typeof value.contentHash === 'string';
 }
 
+// ページ ID は任意の文字列（Cosense の import は外部のページ ID をそのまま使う）なので、state.pages は
+// Object.prototype を持たない辞書にする。普通の object では、pages['__proto__'] や pages['constructor'] が
+// 無いページでも値を返し、pages['__proto__'] への代入は prototype を書き換える（#122）。
 export function loadState(dir: string): SyncState {
+  const pages: Record<string, PageState> = Object.create(null);
   const path = join(dir, '.knot', 'state.json');
-  if (!existsSync(path)) return { pages: {} };
+  if (!existsSync(path)) return { pages };
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return JSON.parse(readFileSync(path, 'utf8')) as SyncState;
+  const saved = JSON.parse(readFileSync(path, 'utf8')) as SyncState;
+  // JSON.parse は "__proto__" も自身の property として作るので、Object.entries で写せば失わない。
+  for (const [pageId, page] of Object.entries(saved.pages)) pages[pageId] = page;
+  return { pages };
 }
 
 // アトミック書き込み(tmp + rename)。ページ 1 件の成功ごとに呼ぶ。
