@@ -148,3 +148,29 @@ void test('存在しない project は DELETE body より先に 404 になる', 
 
   assert.equal(response.status, 404);
 });
+
+// 不在の pageId、他プロジェクトの pageId、削除済みのページ（版は合う）は、どれも同じ 404 の応答になる（#147）。
+void test('不在の pageId、他プロジェクトの pageId、削除済みのページの DELETE は 404 not_found', async () => {
+  const s = await makeServer();
+  await s.addAccount('alice', 'pw12345678');
+  const cookie = await s.login('alice', 'pw12345678');
+  const project = await s.storage.ensureProject('proj', s.clock.t);
+  const other = await s.storage.ensureProject('other', s.clock.t);
+  const otherId = await seedPage(s.storage, other.id, 'Elsewhere', ['x'], s.clock.t);
+  const deletedId = await seedPage(s.storage, project.id, 'Doomed', ['x'], s.clock.t);
+  const remove = (pageId: string, baseVersion: number) => s.request('/api/knot/pages/proj/Doomed', {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pageId, baseVersion }),
+  }, cookie);
+  assert.equal((await remove(deletedId, 1)).status, 200);
+
+  for (const [pageId, baseVersion] of [['missing', 1], [otherId, 1], [deletedId, 2]] as const) {
+    const response = await remove(pageId, baseVersion);
+    assert.equal(response.status, 404, pageId);
+    assert.deepEqual(await response.json(), { error: 'not_found' }, pageId);
+  }
+  const untouched = await s.storage.getPageById(otherId);
+  assert.equal(untouched!.deleted, false);
+  assert.equal(untouched!.version, 1);
+});

@@ -178,7 +178,10 @@ export type ImportPageResult = { kind: 'created' | 'overwritten' | 'skipped'; pa
 
 export type SearchHit = { pageId: string; title: string; image: string | null; lines: string[] };
 
-/** 400 系: 再送しても直らないクライアント不正。409（conflict）とは区別する。 */
+/**
+ * 再送しても直らない、呼び出し元の入力の不正。版の競合（CommitResult などの conflict）とは区別する。
+ * HTTP の status はこの型では決めず、route が決める。
+ */
 export class BadCommitError extends Error {
   constructor(message: string) {
     super(message);
@@ -186,8 +189,12 @@ export class BadCommitError extends Error {
   }
 }
 
-/** 呼び出し元が指定した pageId のページがそのプロジェクトに無い。HTTP では 404 に対応する。 */
-export class UnknownPageError extends BadCommitError {
+/**
+ * 呼び出し元が指定したページが、そのプロジェクトに無い（存在しない、別のプロジェクトにある、削除済み）。
+ * 全文の置き換えで、既存のページへの書き込み（baseVersion が 0 でない）なのに pageId が無いときも含む。
+ * BadCommitError の subclass にしないのは、route が catch の順序に頼らずに区別できるようにするため（#147）。
+ */
+export class UnknownPageError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'UnknownPageError';
