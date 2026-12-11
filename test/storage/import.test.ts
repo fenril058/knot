@@ -212,6 +212,17 @@ void test('後ろのページが入力の不正で拒否されたら、新しい
   await storage.close();
 });
 
+// JavaScript の文字列としては異なる行 ID でも、孤立したサロゲートは SQLite に保存すると同じ字になり、行の
+// 一意性の制約で失敗する。書き始める前に拒否する。
+void test('孤立したサロゲートを含む行 ID は、前のページを書く前に拒否する', async () => {
+  const { storage } = makeStorage();
+  const data = fixture();
+  data.pages.push({ title: '後ろのページ', lines: [{ id: '\uD800', text: '後ろのページ' }, { id: '\uD801', text: '本文' }] });
+  await assert.rejects(importCosense(storage, data, { projectName: 'sandbox' }), StorageError);
+  assert.equal(await storage.getProject('sandbox'), null);
+  await storage.close();
+});
+
 void test('利用者の表示名が文字列でなければ、Actor を書く前に拒否する', async () => {
   const { db, storage } = makeStorage();
   const actorsBefore = actorCount(db);

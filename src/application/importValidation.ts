@@ -1,12 +1,17 @@
 import { normalizeLines, type CosenseExport } from '../core/cosense.ts';
 import { StorageError, type ImportLine } from '../storage/types.ts';
 
+// 孤立したサロゲート。SQLite は U+FFFD に置き換えて保存するので、JavaScript の文字列としては異なる行 ID が、
+// 保存すると同じになり、行の一意性の制約で失敗する。
+const LONE_SURROGATE = /\p{Surrogate}/u;
+
 function validateLineIds(pageTitle: string, ids: Iterable<string>): void {
   const seen = new Set<string>();
   for (const id of ids) {
     // _head は先頭への挿入のアンカーなので、行の ID にするとコミットの再生が保存した本文と食い違う（#390）。
     // Cosense の行 ID は 24 桁の 16 進数なので、Cosense の export からは来ない。
     if (id === '_head') throw new StorageError(`reserved line id in page "${pageTitle}": _head`);
+    if (LONE_SURROGATE.test(id)) throw new StorageError(`line id in page "${pageTitle}" is not well-formed Unicode`);
     if (seen.has(id)) throw new StorageError(`duplicate line id in page "${pageTitle}": ${id}`);
     seen.add(id);
   }
