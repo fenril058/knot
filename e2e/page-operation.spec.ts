@@ -2,8 +2,8 @@ import { test, expect, type Page } from '@playwright/test';
 import { createE2ePage, deferred, loginE2eAccount } from './helpers.ts';
 
 // ページ操作のダイアログ（複製・リネーム・削除）で、どの操作の応答を表示と移動に使うか（#335）。
-// 実行中は同じフォームの次の submit を受け付けず、閉じた操作の応答は、開き直したダイアログの表示にも
-// 画面の移動にも使わない。失敗したら、もう一度送れる。
+// 操作の応答が届くまでは、ダイアログを閉じて開き直しても同じフォームの次の操作を始めず、閉じた操作の応答は、
+// 開き直したダイアログの表示にも画面の移動にも使わない。失敗したら、もう一度送れる。
 
 type PageOperation = 'duplicate' | 'rename' | 'delete';
 
@@ -25,6 +25,17 @@ async function openDialog(page: Page, operation: PageOperation): Promise<void> {
   await expect(page.locator(`#${operation}-dialog`)).toBeVisible();
 }
 
+// 送信のボタンを押せないときも、フォームの submit（Enter など）が操作を始めないことを確かめるために使う。
+async function requestSubmit(page: Page, operation: PageOperation): Promise<void> {
+  await page.locator(`#${operation}-form`).evaluate((form: HTMLFormElement) => form.requestSubmit());
+}
+
+async function waitLongerThanARoundTrip(): Promise<void> {
+  await new Promise((resolve) => {
+    setTimeout(resolve, 500);
+  });
+}
+
 // 操作の書き込みの request の method と path。
 function writeRequest(operation: PageOperation, title: string): { method: string; path: string } {
   if (operation === 'duplicate') return { method: 'POST', path: `/api/knot/pages/e2e/${title}-copy/commits` };
@@ -33,7 +44,7 @@ function writeRequest(operation: PageOperation, title: string): { method: string
 }
 
 for (const operation of ['duplicate', 'rename', 'delete'] as const) {
-  test(`${operation}: 応答を待つあいだに同じフォームをもう一度送っても、書き込みは 1 本だけ送る`, async ({ page }, testInfo) => {
+  test(`${operation}: 応答を待つあいだは送信のボタンを押せず、フォームを送っても書き込みは 1 本だけ`, async ({ page }, testInfo) => {
     const title = await openPage(page, `op-twice-${operation}`, testInfo);
     const write = writeRequest(operation, title);
     let writes = 0;
@@ -52,11 +63,10 @@ for (const operation of ['duplicate', 'rename', 'delete'] as const) {
     const submit = page.locator(`#${operation}-form button[type="submit"]`);
     await submit.click();
     await held.promise;
-    await submit.click();
+    await expect(submit).toBeDisabled();
+    await requestSubmit(page, operation);
     // 2 回目の submit が書き込みを送るなら、この間に route へ届く。
-    await new Promise((resolve) => {
-      setTimeout(resolve, 500);
-    });
+    await waitLongerThanARoundTrip();
     expect(writes).toBe(1);
     release.resolve();
     await expect(page).not.toHaveURL(`/e2e/${title}`);
@@ -87,18 +97,20 @@ test('閉じた複製の失敗の応答を、開き直したダイアログに�
   const sourceRead = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/pages/e2e/${title}`);
   release.resolve();
   await sourceRead;
-  await new Promise((resolve) => {
-    setTimeout(resolve, 500);
-  });
+  await waitLongerThanARoundTrip();
   await expect(page.locator('#duplicate-error')).toBeHidden();
   await expect(page.locator('#duplicate-dialog')).toBeVisible();
+  // 閉じた操作が終われば、開き直したダイアログから送れる。
+  await expect(page.locator('#duplicate-form button[type="submit"]')).toBeEnabled();
 });
 
-test('閉じたリネームの応答が後から成功で届いても、画面を移らない', async ({ page }, testInfo) => {
+test('閉じたリネームの応答が届くまでは開き直しても送れず、届いた成功の応答では画面を移らない', async ({ page }, testInfo) => {
   const title = await openPage(page, 'op-closed-rename', testInfo);
+  let writes = 0;
   const held = deferred();
   const release = deferred();
   await page.route(`**/api/knot/pages/e2e/${title}/rename`, async (route) => {
+    writes += 1;
     const response = await route.fetch();
     held.resolve();
     await release.promise;
@@ -111,13 +123,48 @@ test('閉じたリネームの応答が後から成功で届いても、画面�
   await held.promise;
   await page.keyboard.press('Escape');
   await expect(page.locator('#rename-dialog')).toBeHidden();
+  await openDialog(page, 'rename');
+  await expect(page.locator('#rename-form button[type="submit"]')).toBeDisabled();
+  await requestSubmit(page, 'rename');
+  await waitLongerThanARoundTrip();
+  expect(writes).toBe(1);
+
   const renamed = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/knot/pages/e2e/${title}/rename`);
   release.resolve();
   await renamed;
-  await new Promise((resolve) => {
-    setTimeout(resolve, 500);
-  });
+  await expect(page.locator('#rename-form button[type="submit"]')).toBeEnabled();
+  await waitLongerThanARoundTrip();
   await expect(page).toHaveURL(`/e2e/${title}`);
+  await expect(page.locator('#rename-error')).toBeHidden();
+});
+
+// close イベントは閉じた後の task で届く。それより前に、閉じて開き直し、閉じた操作の応答（ここでは通信の失敗）
+// まで届いても、閉じた操作の失敗を出さない。同じ task の中で起こすため、fetch を差し替えて失敗させる。
+test('閉じて開き直した直後に閉じた操作の失敗が届いても、開き直したダイアログに出さない', async ({ page }, testInfo) => {
+  const title = await openPage(page, 'op-same-task', testInfo);
+  await page.evaluate(() => {
+    const original = window.fetch;
+    window.fetch = (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (!url.endsWith('/rename')) return original(input, init);
+      return new Promise((_resolve, reject) => {
+        Reflect.set(window, 'failRename', () => reject(new TypeError('network')));
+      });
+    };
+  });
+
+  await openDialog(page, 'rename');
+  await page.locator('#rename-title').fill(`${title}-moved`);
+  await page.locator('#rename-form button[type="submit"]').click();
+  await expect.poll(() => page.evaluate(() => typeof Reflect.get(window, 'failRename'))).toBe('function');
+  await page.evaluate(() => {
+    document.querySelector<HTMLDialogElement>('#rename-dialog')!.close();
+    document.querySelector<HTMLButtonElement>('#rename-button')!.click();
+    Reflect.get(window, 'failRename')();
+  });
+  await expect(page.locator('#rename-dialog')).toBeVisible();
+  await expect(page.locator('#rename-form button[type="submit"]')).toBeEnabled();
+  await expect(page.locator('#rename-error')).toBeHidden();
 });
 
 test('リネームが失敗したら理由を出し、もう一度送ればリネームできる', async ({ page }, testInfo) => {
@@ -135,4 +182,28 @@ test('リネームが失敗したら理由を出し、もう一度送ればリ�
   await expect(page.locator('#rename-error')).toHaveText('一時的な失敗');
   await page.locator('#rename-form button[type="submit"]').click();
   await expect(page).toHaveURL(`/e2e/${title}-moved`);
+});
+
+// 画面の移動を始めた後は送信のボタンを押せないままにするが、移動が取りやめになったら、ダイアログを開き直せば
+// また操作できる。
+test('複製の後の画面の移動が取りやめになっても、ダイアログを開き直せばまた複製できる', async ({ page }, testInfo) => {
+  const title = await openPage(page, 'op-cancelled-leave', testInfo);
+  // 1 回目の複製の先の画面への移動を取りやめにする（net::ERR_ABORTED では、今の画面に留まる）。
+  await page.route(`**/e2e/${title}-copy`, (route) => route.abort('aborted'));
+
+  await openDialog(page, 'duplicate');
+  await page.locator('#duplicate-title').fill(`${title}-copy`);
+  const copied = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/knot/pages/e2e/${title}-copy/commits`);
+  await page.locator('#duplicate-form button[type="submit"]').click();
+  expect((await copied).ok()).toBe(true);
+  await waitLongerThanARoundTrip();
+  await expect(page).toHaveURL(`/e2e/${title}`);
+  await expect(page.locator('#duplicate-form button[type="submit"]')).toBeDisabled();
+
+  await page.locator('#duplicate-dialog [data-dialog-close]').click();
+  await openDialog(page, 'duplicate');
+  await expect(page.locator('#duplicate-form button[type="submit"]')).toBeEnabled();
+  await page.locator('#duplicate-title').fill(`${title}-second`);
+  await page.locator('#duplicate-form button[type="submit"]').click();
+  await expect(page).toHaveURL(`/e2e/${title}-second`);
 });

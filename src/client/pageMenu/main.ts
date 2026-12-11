@@ -160,29 +160,51 @@ function abandoned(elements: DialogElements, signal: AbortSignal): boolean {
   return signal.aborted || !elements.dialog.open;
 }
 
-// ダイアログごとに、実行中の操作（#335）。実行中は同じフォームの次の submit を受け付けず、同じ書き込みを並列に
-// 送らない。閉じたダイアログの操作はやめたものとし、開き直したダイアログでは次の操作を受け付ける。
-// 失敗して終わったら、もう一度送れる。
-const runningOperations = new Map<HTMLDialogElement, AbortSignal>();
-// 別の画面へ移り始めたら、どのダイアログの操作も受け付けない。
-let leaving = false;
+// 複製・リネーム・削除のダイアログの操作（#335）。
+// - ダイアログを開くたびに、その回の signal を作る。閉じるか開き直したら止め、止めた操作の応答は、失敗の表示にも
+//   画面の移動にも使わない。close イベントは閉じた後の task で届くので、開き直したときにもここで止める。
+// - 操作を始めてから応答が届くまでは、ダイアログを閉じて開き直しても、同じフォームの次の操作を始めない
+//   （同じ書き込みを並列に送らない）。その間は送信のボタンを押せなくする。
+// - 失敗して終わったら、もう一度送れる。画面を移り始めたら押せないままにし、移るのが取りやめになったら、
+//   ダイアログを開き直せば押せる。
+const dialogSessions = new Map<HTMLDialogElement, AbortController>();
+const pendingOperations = new Set<HTMLDialogElement>();
 
-function startOperation(elements: DialogElements, run: (signal: AbortSignal) => Promise<void>): void {
-  const running = runningOperations.get(elements.dialog);
-  if (leaving || (running !== undefined && !abandoned(elements, running))) return;
+function submitButton(elements: DialogElements): HTMLButtonElement {
+  const button = elements.form.querySelector('button[type="submit"]');
+  if (!(button instanceof HTMLButtonElement)) throw new Error(`${elements.form.id} has no submit button`);
+  return button;
+}
+
+function openOperationDialog(elements: DialogElements): void {
+  dialogSessions.get(elements.dialog)?.abort();
+  const session = new AbortController();
+  dialogSessions.set(elements.dialog, session);
+  elements.dialog.addEventListener('close', () => session.abort(), { once: true });
   elements.error.hidden = true;
-  const signal = operationSignal(elements.dialog);
-  runningOperations.set(elements.dialog, signal);
-  void run(signal).finally(() => {
-    if (runningOperations.get(elements.dialog) === signal) runningOperations.delete(elements.dialog);
+  submitButton(elements).disabled = pendingOperations.has(elements.dialog);
+  elements.dialog.showModal();
+}
+
+// run は、画面を移り始めたら true を返す。
+function startOperation(elements: DialogElements, run: (signal: AbortSignal) => Promise<boolean | void>): void {
+  const signal = dialogSessions.get(elements.dialog)?.signal;
+  if (signal === undefined || abandoned(elements, signal) || pendingOperations.has(elements.dialog)) return;
+  const submit = submitButton(elements);
+  pendingOperations.add(elements.dialog);
+  submit.disabled = true;
+  elements.error.hidden = true;
+  void run(signal).catch(() => false).then((leaving) => {
+    pendingOperations.delete(elements.dialog);
+    if (leaving !== true) submit.disabled = false;
   });
 }
 
-// やめた操作の応答では、画面を移らない。
-function leave(elements: DialogElements, signal: AbortSignal, href: string): void {
-  if (abandoned(elements, signal)) return;
-  leaving = true;
+// やめた操作の応答では、画面を移らない。移り始めたら true を返す。
+function leave(elements: DialogElements, signal: AbortSignal, href: string): boolean {
+  if (abandoned(elements, signal)) return false;
   window.location.assign(href);
+  return true;
 }
 
 // 操作するページの版とタイトル。編集中なら、手元の編集を保存し終えるのを待ち、その版とタイトルを
@@ -240,10 +262,10 @@ pinButton.addEventListener('click', () => {
   })();
 });
 
-requireElement('#duplicate-button', HTMLButtonElement).addEventListener('click', () => duplicate.dialog.showModal());
+requireElement('#duplicate-button', HTMLButtonElement).addEventListener('click', () => openOperationDialog(duplicate));
 requireElement('#history-button', HTMLButtonElement).addEventListener('click', () => openHistory());
-requireElement('#rename-button', HTMLButtonElement).addEventListener('click', () => rename.dialog.showModal());
-requireElement('#delete-button', HTMLButtonElement).addEventListener('click', () => remove.dialog.showModal());
+requireElement('#rename-button', HTMLButtonElement).addEventListener('click', () => openOperationDialog(rename));
+requireElement('#delete-button', HTMLButtonElement).addEventListener('click', () => openOperationDialog(remove));
 for (const button of document.querySelectorAll<HTMLButtonElement>('[data-dialog-close]')) {
   button.addEventListener('click', () => button.closest('dialog')?.close());
 }
@@ -268,7 +290,7 @@ duplicate.form.addEventListener('submit', (event) => {
         body: JSON.stringify({ commitId: ulid(), baseVersion: 0, ops: duplicateOps(source.lines, newTitle, ulid) }),
       });
       if (!response.ok) return showDuplicateError(duplicate, signal, response, project);
-      leave(duplicate, signal, pageHref(project, newTitle));
+      return leave(duplicate, signal, pageHref(project, newTitle));
     } catch {
       showError(duplicate, signal, '通信に失敗しました。もう一度お試しください');
     }
@@ -291,7 +313,7 @@ rename.form.addEventListener('submit', (event) => {
         if (response.status === 409) return showConflict(rename, signal, response, project, pageId, current.title);
         return showError(rename, signal, await errorMessage(response));
       }
-      leave(rename, signal, pageHref(project, newTitle));
+      return leave(rename, signal, pageHref(project, newTitle));
     } catch {
       showError(rename, signal, '通信に失敗しました。もう一度お試しください');
     }
@@ -313,7 +335,7 @@ remove.form.addEventListener('submit', (event) => {
         if (response.status === 409) return showConflict(remove, signal, response, project, pageId, current.title);
         return showError(remove, signal, await errorMessage(response));
       }
-      leave(remove, signal, `/${encodeURIComponent(project)}`);
+      return leave(remove, signal, `/${encodeURIComponent(project)}`);
     } catch {
       showError(remove, signal, '通信に失敗しました。もう一度お試しください');
     }
@@ -449,7 +471,6 @@ history.form.addEventListener('submit', (event) => {
         if (response.status === 409) return showError(history, signal, '他の編集と競合しました。履歴を開き直してください');
         return showError(history, signal, await errorMessage(response));
       }
-      leaving = true;
       window.location.reload();
     } catch {
       finishRestore();
