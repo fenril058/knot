@@ -133,9 +133,8 @@ void test('ページ検証が失敗する場合は添付を保存しない', asy
       },
     }), StorageError);
 
-    const project = await storage.getProject('sandbox');
-    assert.ok(project);
-    assert.deepEqual(await storage.listAttachments(project.id), []);
+    // 入力の不正では何も書かないので、プロジェクトも添付の記録も無い（#130）。
+    assert.equal(await storage.getProject('sandbox'), null);
     assert.equal(existsSync(filesDir), false);
   } finally {
     await storage.close();

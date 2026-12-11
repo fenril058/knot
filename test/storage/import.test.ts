@@ -184,10 +184,81 @@ void test('不正な JSON と重複行 ID は拒否する', async () => {
   const line1 = dup.pages[0]!.lines[1] as Exclude<CosenseLine, string>;
   dup.pages[0]!.lines[1] = { ...line1, id: '61f0c1d2e3a4b5c6d7e8f902' };
   await assert.rejects(importCosense(storage, dup, { projectName: 'sandbox' }), StorageError);
-  // 失敗したページは作られていない
-  const project = await storage.getProject('sandbox');
-  assert.ok(project);
-  assert.equal(await storage.getPageByTitle(project.id, 'メタデータ付きページ'), null);
+  // 入力の不正では何も書かないので、プロジェクトも作られていない（#130）
+  assert.equal(await storage.getProject('sandbox'), null);
+  await storage.close();
+});
+
+// 入力だけで決まる不正は、何かを書く前に、すべてのページについて拒否する（#130）。
+const invalidLaterPage = (): CosenseExport => {
+  const data = fixture();
+  data.pages.push({
+    title: '後ろの不正なページ',
+    lines: [{ id: 'same-id', text: '後ろの不正なページ' }, { id: 'same-id', text: '本文' }],
+  });
+  return data;
+};
+
+const actorCount = (db: ReturnType<typeof makeStorage>['db']): unknown =>
+  db.prepare('SELECT count(*) AS n FROM actors').get()?.n;
+
+void test('後ろのページが入力の不正で拒否されたら、新しいプロジェクトも Actor も前のページも残さない', async () => {
+  const { db, storage } = makeStorage();
+  const actorsBefore = actorCount(db);
+  await assert.rejects(importCosense(storage, invalidLaterPage(), { projectName: 'sandbox' }), StorageError);
+  assert.equal(await storage.getProject('sandbox'), null);
+  assert.equal(await storage.getActorById('5f1a2b3c4d5e6f7a8b9c0d1e'), null);
+  assert.equal(actorCount(db), actorsBefore);
+  await storage.close();
+});
+
+// JavaScript の文字列としては異なる行 ID でも、孤立したサロゲートは SQLite に保存すると同じ字になり、行の
+// 一意性の制約で失敗する。書き始める前に拒否する。
+void test('孤立したサロゲートを含む行 ID は、前のページを書く前に拒否する', async () => {
+  const { storage } = makeStorage();
+  const data = fixture();
+  data.pages.push({ title: '後ろのページ', lines: [{ id: '\uD800', text: '後ろのページ' }, { id: '\uD801', text: '本文' }] });
+  await assert.rejects(importCosense(storage, data, { projectName: 'sandbox' }), StorageError);
+  assert.equal(await storage.getProject('sandbox'), null);
+  await storage.close();
+});
+
+void test('利用者の一覧や表示名が null なら、無いものとして取り込む', async () => {
+  const { storage } = makeStorage();
+  const withNullDisplayName = fixture();
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  withNullDisplayName.users![0] = { id: '5f1a2b3c4d5e6f7a8b9c0d1e', name: 'alice', displayName: null as unknown as string };
+  await importCosense(storage, withNullDisplayName, { projectName: 'sandbox' });
+  assert.equal((await storage.getActorById('5f1a2b3c4d5e6f7a8b9c0d1e'))?.displayName, 'alice');
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  const withNullUsers = { ...fixture(), users: null as unknown as undefined };
+  const summary = await importCosense(storage, withNullUsers, { projectName: 'other' });
+  assert.equal(summary.users, 0);
+  await storage.close();
+});
+
+void test('利用者の表示名が文字列でなければ、Actor を書く前に拒否する', async () => {
+  const { db, storage } = makeStorage();
+  const actorsBefore = actorCount(db);
+  const data = fixture();
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  data.users!.push({ id: '6a2b3c4d5e6f7a8b9c0d1e2f', name: 'bob', displayName: {} as string });
+  await assert.rejects(importCosense(storage, data, { projectName: 'sandbox' }), /users\[1\]\.displayName/);
+  assert.equal(await storage.getProject('sandbox'), null);
+  assert.equal(actorCount(db), actorsBefore);
+  await storage.close();
+});
+
+void test('既存のプロジェクトへの import が入力の不正で拒否されたら、表示名もページも変えない', async () => {
+  const { storage } = makeStorage();
+  const existing = await storage.ensureProject('sandbox', 1);
+  await storage.setProjectDisplayName(existing.id, '元の表示名', 1);
+  const data = invalidLaterPage();
+  data.displayName = '新しい表示名';
+  await assert.rejects(importCosense(storage, data, { projectName: 'sandbox' }), StorageError);
+  assert.equal((await storage.getProject('sandbox'))?.displayName, '元の表示名');
+  assert.equal(await storage.getPageByTitle(existing.id, 'メタデータ付きページ'), null);
+  assert.equal(await storage.getPageByTitle(existing.id, '簡易形式のページ'), null);
   await storage.close();
 });
 
@@ -199,9 +270,7 @@ void test('行 ID に _head を持つページは拒否する', async () => {
   const titleLine = data.pages[0]!.lines[0] as Exclude<CosenseLine, string>;
   data.pages[0]!.lines[0] = { ...titleLine, id: '_head' };
   await assert.rejects(importCosense(storage, data, { projectName: 'sandbox' }), StorageError);
-  const project = await storage.getProject('sandbox');
-  assert.ok(project);
-  assert.equal(await storage.getPageByTitle(project.id, 'メタデータ付きページ'), null);
+  assert.equal(await storage.getProject('sandbox'), null);
   await storage.close();
 });
 
