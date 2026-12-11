@@ -184,8 +184,10 @@ function rememberEditor(baseKey: string): void {
   }
 }
 
+// 編集の開始に失敗すると、やり直すたびに呼ばれる。そのときの storageKey は前の回が持ち主の ID を付けたキーなので、
+// 元のキーは開いたページから求め直す（#177）。
 function initializeStorage(): void {
-  const baseKey = storageKey;
+  const baseKey = pendingKey(title, initialPageId);
   const navigation = performance.getEntriesByType('navigation')[0];
   editorId = newEditorId();
   try {
