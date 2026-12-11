@@ -247,6 +247,12 @@ test('履歴を戻した後の読み直しが取りやめになっても、履�
   await waitLongerThanARoundTrip();
   await expect(page).toHaveURL(`/e2e/${title}`);
   await page.locator('#history-form').evaluate((form: HTMLFormElement) => form.requestSubmit());
+  // 読み込んだ履歴は戻す前のものなので、版を選び直しても戻せない。
+  await page.locator('#history-slider').focus();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Home');
+  await expect(page.locator('#history-meta')).toContainText('版 1 / 2');
+  await expect(page.locator('#history-restore')).toBeDisabled();
   await waitLongerThanARoundTrip();
   expect(restores).toBe(1);
 

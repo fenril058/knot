@@ -358,6 +358,8 @@ const historyRestore = requireElement('#history-restore', HTMLButtonElement);
 let historyVersions: HistoryVersion[] = [];
 // 戻す操作を送ってから応答が届くまで。版を選び直しても、その間は次の操作を受け付けない。
 let restoring = false;
+// 戻し終えたら、読み込んだ履歴は古い。画面の読み直しが取りやめになっても、履歴を読み直すまでは戻さない。
+let historyOutdated = false;
 
 function selectedHistoryVersion(): HistoryVersion | undefined {
   return historyVersions[Number(historySlider.value) - 1];
@@ -393,7 +395,7 @@ function renderHistoryVersion(): void {
     if (row.kind === 'changed') item.className = 'history-changed';
     return item;
   }));
-  historyRestore.disabled = restoring || latest === undefined || sameBodyAsLatest(latest, selected);
+  historyRestore.disabled = restoring || historyOutdated || latest === undefined || sameBodyAsLatest(latest, selected);
 }
 
 historySlider.addEventListener('input', renderHistoryVersion);
@@ -406,6 +408,7 @@ const openHistory = (): void => {
   historyLines.replaceChildren();
   historyRestore.disabled = true;
   historyVersions = [];
+  historyOutdated = false;
   history.dialog.showModal();
   const signal = operationSignal(history.dialog);
   void (async () => {
@@ -478,6 +481,7 @@ history.form.addEventListener('submit', (event) => {
       }
       // 読み直すまで戻すボタンは押せないままにする。読み直しが取りやめになったら、履歴を開き直せば押せる。
       restoring = false;
+      historyOutdated = true;
       window.location.reload();
     } catch {
       finishRestore();
