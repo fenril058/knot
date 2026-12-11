@@ -102,3 +102,37 @@ void test('期限が近いセッションはアクセスで延長される（ス
   const later = await s.request('/api/pages/none', {}, cookie);
   assert.equal(later.status, 404);
 });
+
+// 既定の 30 日では、発行か延長から 1 日たつまでは延長しない（毎回の要求で書き込まない）。
+void test('既定の有効期間では、1 日たつまではアクセスでも延長しない', async () => {
+  const s = await makeServer();
+  await s.addAccount('alice', 'pw12345678');
+  const cookie = await s.login('alice', 'pw12345678');
+  s.clock.t += 23 * 60 * 60;
+  const res = await s.request('/api/pages/none', {}, cookie);
+  assert.equal(res.status, 404);
+  assert.equal(res.headers.get('set-cookie'), null);
+});
+
+// 有効期間が 1 日以下でも、期限の前のアクセスで延長する（#127）。
+void test('1 日以下の有効期間でも、期限の前のアクセスで延長し、使わなければ切れる', async () => {
+  const hour = 60 * 60;
+  const s = await makeServer({ sessionTtlSeconds: hour });
+  await s.addAccount('alice', 'pw12345678');
+  const cookie = await s.login('alice', 'pw12345678');
+
+  s.clock.t += 40 * 60;
+  const refreshed = await s.request('/api/pages/none', {}, cookie);
+  assert.equal(refreshed.status, 404);
+  assert.match(refreshed.headers.get('set-cookie') ?? '', /connect\.sid=.*Max-Age=3600/);
+
+  // 最初の期限（ログインから 1 時間）を過ぎても、延長した期限の前なら使える。
+  s.clock.t += 40 * 60;
+  const afterFirstExpiry = await s.request('/api/pages/none', {}, cookie);
+  assert.equal(afterFirstExpiry.status, 404);
+
+  // 使わずに有効期間を過ぎると切れる。
+  s.clock.t += hour + 1;
+  const idle = await s.request('/api/pages/none', {}, cookie);
+  assert.equal(idle.status, 401);
+});
