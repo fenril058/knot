@@ -13,7 +13,12 @@ function isLineOp(op: unknown): op is LineOp {
   if (typeof op !== 'object' || op === null) return false;
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const o = op as Record<string, unknown>;
-  if (o.type === 'insert') return typeof o.id === 'string' && typeof o.after === 'string' && typeof o.text === 'string';
+  // _head は先頭への挿入のアンカーなので、行の ID にすると、その行の後ろへの insert が先頭に入り、コミットを
+  // 再生した本文が保存した本文と食い違う（#390）。新しいコミットの入口で拒否する。validateOps（applyOps）で
+  // 拒否しないのは、ページの履歴やエディタが保存済みのコミットの再生にも使うから。
+  if (o.type === 'insert') {
+    return typeof o.id === 'string' && o.id !== '_head' && typeof o.after === 'string' && typeof o.text === 'string';
+  }
   if (o.type === 'update') return typeof o.id === 'string' && typeof o.text === 'string';
   if (o.type === 'delete') return typeof o.id === 'string';
   return false;
