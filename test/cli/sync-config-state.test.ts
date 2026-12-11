@@ -29,6 +29,25 @@ void test('normalizeBaseUrl: userinfo・非 http(s)・query を拒否する', ()
   assert.throws(() => normalizeBaseUrl('not a url'), CliError);
 });
 
+// PAT は毎回の要求のヘッダに載るので、平文の HTTP で送るのは loopback の開発用の server だけにする（#123）。
+void test('normalizeBaseUrl: http は loopback の host だけに許し、それ以外は https を要る', () => {
+  assert.equal(normalizeBaseUrl('https://example.com'), 'https://example.com');
+  assert.equal(normalizeBaseUrl('http://127.0.0.1:3000'), 'http://127.0.0.1:3000');
+  assert.equal(normalizeBaseUrl('http://localhost:3000'), 'http://localhost:3000');
+  assert.equal(normalizeBaseUrl('http://[::1]:3000'), 'http://[::1]:3000');
+  assert.throws(() => normalizeBaseUrl('http://example.com'), CliError);
+  assert.throws(() => normalizeBaseUrl('http://192.168.0.10:3000'), CliError);
+});
+
+void test('loadSyncConfig: 手で書き換えた config の url も検査する', () => {
+  const dir = tmp();
+  try {
+    mkdirSync(join(dir, '.knot'));
+    writeFileSync(join(dir, '.knot', 'config.json'), JSON.stringify({ url: 'http://example.com', project: 'notes' }));
+    assert.throws(() => loadSyncConfig(dir), CliError);
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
 void test('config の round-trip', () => {
   const dir = tmp();
   try {
