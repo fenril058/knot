@@ -91,6 +91,10 @@ function prepareCommit(
     }
     return { kind: 'applied', version: prior.version };
   }
+  // _head は先頭への挿入のアンカーなので、行の ID にすると、その行の後ろへの insert が先頭に入り、コミットを再生した
+  // 本文が保存した本文と食い違う（#390）。拒否するのは新しいコミットだけで、適用済みのコミットの再送（上）は冪等に
+  // 返す。validateOps（applyOps）で拒否しないのは、ページの履歴やエディタが保存済みのコミットの再生にも使うから。
+  if (ops.some((op) => op.type === 'insert' && op.id === '_head')) throw new BadCommitError('reserved line id: _head');
 
   if (current === null && baseVersion !== 0) throw new BadCommitError(`unknown page: ${pageId}`);
   if (current !== null && current.projectId !== projectId) {
