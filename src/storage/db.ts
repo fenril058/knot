@@ -1,7 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
-import { readdirSync, readFileSync } from 'node:fs';
+import { closeSync, openSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { OWNER_ONLY_FILE_MODE } from './ownerOnly.ts';
 
 const MIGRATIONS_DIR = fileURLToPath(new URL('./migrations/', import.meta.url));
 
@@ -24,6 +25,14 @@ function migrate(db: DatabaseSync): void {
       throw e;
     }
   }
+}
+
+// DB のファイルが無ければ、所有者だけが読める権限で先に作る（#131）。SQLite は WAL と共有メモリのファイルを DB と
+// 同じ権限で作るので、DB の権限だけで足りる。既にあるファイルは、中身も権限も変えない。
+// path は絶対パスにする。node:sqlite は file: で始まる文字列を URI として開くので、相対パスでは、ここで作った
+// ファイルと SQLite が開くファイルが食い違うことがある。
+export function createDatabaseFile(path: string): void {
+  closeSync(openSync(path, 'a', OWNER_ONLY_FILE_MODE));
 }
 
 export function openDatabase(path: string): DatabaseSync {

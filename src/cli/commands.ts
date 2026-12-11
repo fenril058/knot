@@ -1,11 +1,11 @@
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { ulid } from '../core/id.ts';
 import { hashPassword } from '../server/password.ts';
 import { generateApiToken } from '../server/apiToken.ts';
 import { loadConfig as loadServerConfig } from '../server/config.ts';
-import { openDatabase } from '../storage/db.ts';
-import { OWNER_ONLY_DIR_MODE, OWNER_ONLY_FILE_MODE } from '../storage/ownerOnly.ts';
+import { createDatabaseFile, openDatabase } from '../storage/db.ts';
+import { OWNER_ONLY_DIR_MODE } from '../storage/ownerOnly.ts';
 import { SqliteStorage } from '../storage/sqlite.ts';
 import { importCosense } from '../application/importCosense.ts';
 import { ATTACHMENT_IMPORT_TIMEOUT_MS } from '../application/importAttachments.ts';
@@ -20,9 +20,8 @@ export class CliError extends Error {
 }
 
 function openStorage(dataDir: string): SqliteStorage {
-  const path = join(dataDir, 'knot.db');
-  // 新しい DB は所有者だけが読める mode で先に作る。SQLite は WAL と共有メモリのファイルを DB と同じ mode で作る。
-  if (!existsSync(path)) closeSync(openSync(path, 'a', OWNER_ONLY_FILE_MODE));
+  const path = resolve(dataDir, 'knot.db');
+  if (!existsSync(path)) createDatabaseFile(path);
   return new SqliteStorage(openDatabase(path));
 }
 

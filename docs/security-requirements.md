@@ -98,7 +98,8 @@ DB 内の値をそのまま `scryptSync` に渡すと、巨大な `N` を仕込�
 knot が新しく作るディレクトリは `0700`、ファイル（`knot.db`、添付、自動エクスポートの zip）は `0600` にします（`src/storage/ownerOnly.ts`）。
 SQLite は WAL と共有メモリのファイルを DB と同じ権限で作ります。
 既に存在するディレクトリの権限は変えず、所有者だけにするのは運用者の責任です（`docs/ops.md`）。
-`knot backup` は `mkdtemp` で作った `0700` のディレクトリを出力先へ rename します。
+`knot backup` は `mkdtemp` で作った `0700` のディレクトリを出力先へ rename し、復元するとそのままデータディレクトリになる中身（`files/`、添付、DB）も所有者だけにします。
+Windows ではこの数値の権限が所有者だけの ACL にならないので、ACL で別に制限します。
 `knot export --out` の出力ファイルはこの対象に含めていません。
 
 ## HTML と外部コンテンツ

@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { storeAttachment } from '../../src/application/attachments.ts';
 import { runBackup } from '../../src/cli/backup.ts';
-import { runImport, runInit } from '../../src/cli/commands.ts';
+import { CliError, runImport, runInit } from '../../src/cli/commands.ts';
 import { runAutoExportOnce } from '../../src/server/autoExport.ts';
 import { openDatabase } from '../../src/storage/db.ts';
 import { makeStorage } from '../helpers/storage.ts';
@@ -103,7 +103,8 @@ void test('自動 export は、新しく作るディレクトリを 0700、zip �
   chmodSync(exportDir, 0o755);
   const now = 1_760_000_000;
   const leftover = join(exportDir, 'proj', '20251009-085320.zip.tmp');
-  writeFileSync(leftover, 'stale', { mode: 0o644 });
+  writeFileSync(leftover, 'stale');
+  chmodSync(leftover, 0o644);
 
   const freshDir = join(tmp(), 'fresh-exports');
   const { written } = await withUmask022(async () => {
@@ -121,13 +122,44 @@ void test('自動 export は、新しく作るディレクトリを 0700、zip �
   await storage.close();
 });
 
-void test('backup の出力のディレクトリは 0700', { skip: !posix }, async () => {
+// 復元するとバックアップの中身がそのままデータディレクトリになるので、中身も所有者だけにする。
+void test('backup は、出力のディレクトリ、files/、添付、DB を所有者だけの権限で作る', { skip: !posix }, async () => {
   const root = tmp();
   const dataDir = join(root, 'data');
   const outDir = join(root, 'backup');
   await withUmask022(async () => {
     await runInit(dataDir);
+    // 権限を付ける前に保存された添付。
+    writeFileSync(join(dataDir, 'files', 'legacy'), 'x');
+    chmodSync(join(dataDir, 'files', 'legacy'), 0o644);
     await runBackup(dataDir, outDir);
   });
   assert.equal(mode(outDir), 0o700);
+  assert.equal(mode(join(outDir, 'files')), 0o700);
+  assert.equal(mode(join(outDir, 'files', 'legacy')), 0o600);
+  assert.equal(mode(join(outDir, 'knot.db')), 0o600);
+});
+
+void test('backup は、元の DB が無ければ失敗し、データディレクトリに DB を作らない', async () => {
+  const root = tmp();
+  const dataDir = join(root, 'data');
+  mkdirSync(join(dataDir, 'files'), { recursive: true });
+  await assert.rejects(runBackup(dataDir, join(root, 'backup')), CliError);
+  assert.equal(existsSync(join(dataDir, 'knot.db')), false);
+});
+
+// node:sqlite は file: で始まる文字列を URI として開く。先に作る DB のファイルと SQLite が開くファイルを揃える。
+void test('file: で始まる名前のデータディレクトリでも、その中の knot.db を所有者だけの権限で使う', { skip: !posix }, async () => {
+  const root = tmp();
+  mkdirSync(join(root, 'wiki'));
+  const cwd = process.cwd();
+  process.chdir(root);
+  try {
+    await withUmask022(() => runInit('file:wiki'));
+  } finally {
+    process.chdir(cwd);
+  }
+  assert.equal(mode(join(root, 'file:wiki', 'knot.db')), 0o600);
+  assert.equal(statSync(join(root, 'file:wiki', 'knot.db')).size > 0, true);
+  assert.equal(existsSync(join(root, 'wiki', 'knot.db')), false);
 });

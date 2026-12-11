@@ -1,5 +1,6 @@
 import { backup } from 'node:sqlite';
 import {
+  chmodSync,
   copyFileSync,
   cpSync,
   existsSync,
@@ -12,7 +13,8 @@ import {
   rmSync,
 } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { openDatabase } from '../storage/db.ts';
+import { createDatabaseFile, openDatabase } from '../storage/db.ts';
+import { OWNER_ONLY_DIR_MODE, OWNER_ONLY_FILE_MODE } from '../storage/ownerOnly.ts';
 import { CliError } from './commands.ts';
 
 function contains(parent: string, child: string): boolean {
@@ -50,6 +52,9 @@ function validatePaths(dataDir: string, outDir: string): { realData: string; rea
 
 export async function runBackup(dataDir: string, outDir: string): Promise<string> {
   const { realData, realOut } = validatePaths(dataDir, outDir);
+  // 元の DB が無いときに開くと、空の DB をデータディレクトリに作ってしまう。
+  const sourcePath = join(realData, 'knot.db');
+  if (!existsSync(sourcePath)) throw new CliError(`database not found in ${realData}`);
   const outParent = dirname(realOut);
   let tempDir: string | undefined;
   try {
@@ -63,15 +68,19 @@ export async function runBackup(dataDir: string, outDir: string): Promise<string
     // files/ は files/<attachment.id> のフラット構造なので copyFileSync（常に実体を開く）で写す。
     const filesSrc = join(realData, 'files');
     const filesDest = join(tempDir, 'files');
-    mkdirSync(filesDest);
+    // 復元するとこの中身がそのままデータディレクトリになるので、中身も所有者だけが読める権限にする（#131）。
+    // copyFileSync は元の権限を写すので、以前の 0644 の添付も付け直す。
+    mkdirSync(filesDest, { mode: OWNER_ONLY_DIR_MODE });
     for (const name of readdirSync(filesSrc)) {
       copyFileSync(join(filesSrc, name), join(filesDest, name));
+      chmodSync(join(filesDest, name), OWNER_ONLY_FILE_MODE);
     }
     const configPath = join(realData, 'config.json');
     if (existsSync(configPath)) cpSync(configPath, join(tempDir, 'config.json'));
 
-    const sourceDb = openDatabase(join(realData, 'knot.db'));
+    const sourceDb = openDatabase(sourcePath);
     try {
+      createDatabaseFile(join(tempDir, 'knot.db'));
       await backup(sourceDb, join(tempDir, 'knot.db'));
     } finally {
       sourceDb.close();
