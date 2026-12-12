@@ -50,6 +50,24 @@ void test('loadSyncConfig: 手で書き換えた config の url も検査する'
   } finally { rmSync(dir, { recursive: true }); }
 });
 
+// ページ ID は任意の文字列なので、Object.prototype の名前と混同しない（#122）。
+void test('state: Object.prototype の名前と同じページ ID も、保存と読み込みで失わず、無い ID は undefined', () => {
+  const dir = tmp();
+  try {
+    mkdirSync(join(dir, '.knot'));
+    const empty = loadState(dir);
+    for (const id of ['__proto__', 'constructor', 'toString']) assert.equal(empty.pages[id], undefined, id);
+
+    const pageState = { title: 'P', filename: 'P.txt', version: 1, contentHash: 'sha256:x' };
+    empty.pages['__proto__'] = pageState;
+    saveState(dir, empty);
+    const loaded = loadState(dir);
+    assert.deepEqual(Object.keys(loaded.pages), ['__proto__']);
+    assert.deepEqual(loaded.pages['__proto__'], pageState);
+    assert.equal(loaded.pages['constructor'], undefined);
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
 void test('config の round-trip', () => {
   const dir = tmp();
   try {
@@ -80,12 +98,15 @@ void test('state: 無ければ空、保存後は読み戻せる、tmp ファイ�
   const dir = tmp();
   try {
     mkdirSync(join(dir, '.knot'), { recursive: true });
-    assert.deepEqual(loadState(dir), { pages: {} });
+    // pages は Object.prototype を持たない辞書なので、中身を普通の object に写して比べる。
+    assert.equal(Object.getPrototypeOf(loadState(dir).pages), null);
+    assert.deepEqual({ ...loadState(dir).pages }, {});
     const state = {
       pages: { p1: { title: 'Alpha', filename: 'Alpha.txt', version: 3, contentHash: 'sha256:ab' } },
     };
     saveState(dir, state);
-    assert.deepEqual(loadState(dir), state);
+    assert.equal(Object.getPrototypeOf(loadState(dir).pages), null);
+    assert.deepEqual({ ...loadState(dir).pages }, state.pages);
     assert.deepEqual(readdirSync(join(dir, '.knot')).toSorted(), ['state.json']);
   } finally { rmSync(dir, { recursive: true }); }
 });
