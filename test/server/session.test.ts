@@ -136,3 +136,16 @@ void test('1 日以下の有効期間でも、期限の前のアクセスで延�
   const idle = await s.request('/api/pages/none', {}, cookie);
   assert.equal(idle.status, 401);
 });
+
+// 時計は秒単位なので、有効期間の半分ちょうどたったアクセスでも延長する。そうしないと 2 秒の有効期間で延長されない。
+void test('2 秒の有効期間でも、1 秒後のアクセスで延長する', async () => {
+  const s = await makeServer({ sessionTtlSeconds: 2 });
+  await s.addAccount('alice', 'pw12345678');
+  const cookie = await s.login('alice', 'pw12345678');
+  s.clock.t += 1;
+  const refreshed = await s.request('/api/pages/none', {}, cookie);
+  assert.match(refreshed.headers.get('set-cookie') ?? '', /connect\.sid=/);
+  s.clock.t += 1;
+  const afterFirstExpiry = await s.request('/api/pages/none', {}, cookie);
+  assert.equal(afterFirstExpiry.status, 404);
+});
