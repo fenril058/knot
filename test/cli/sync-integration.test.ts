@@ -1028,3 +1028,40 @@ void test('pull: Object.prototype の名前と同じページ ID も、別々の
     assert.equal((await runSync(['status', '--dir', env.dir, '--remote'], deps)).output, 'clean');
   } finally { env.close(); }
 });
+
+// 一覧は offset で区切って読むので、読む間に別のページの追加・削除・rename があると、ページを 1 つ見落としても
+// 件数が合うことがある。一覧に無かっただけでは消さず、pageId で server に無いことを確かめてから消す（#120）。
+void test('pull: 一覧で見落としたページは、server にあればローカルのファイルを消さない', async () => {
+  const env = await makeEnv({ listen: false });
+  try {
+    const missedId = await seedPage(env.storage, env.projectId, 'Missed', ['body'], env.clock.t);
+    const goneId = await seedPage(env.storage, env.projectId, 'Gone', ['body'], env.clock.t + 1);
+    await runSync(['pull', '--dir', env.dir], { fetchFn: env.fetchFn });
+    // Gone は本当に削除する。
+    const gone = await env.storage.getPageById(goneId);
+    env.clock.t += 10;
+    await env.storage.deletePage({
+      projectId: env.projectId, pageId: goneId, baseVersion: gone!.version, actorId: 'u', now: env.clock.t,
+    });
+    // 一覧から Missed を落とし、件数もそれに合わせる（見落としても件数が合った状態）。
+    const listMissingPage: typeof fetch = async (input, init) => {
+      const response = await env.fetchFn!(input, init);
+      const href = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (new URL(href).pathname !== '/api/pages/notes') return response;
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+      const body = await response.json() as { count: number; pages: Array<{ id: string }> };
+      const pages = body.pages.filter((page) => page.id !== missedId);
+      return Response.json({ ...body, count: body.count - (body.pages.length - pages.length), pages });
+    };
+
+    const result = await runSync(['pull', '--dir', env.dir], { fetchFn: listMissingPage });
+    assert.equal(result.exitCode, 1, result.output);
+    assert.match(result.output, /^kept \(missing from the page list but exists on remote; pull again\): Missed\.txt$/m);
+    assert.equal(readFileSync(join(env.dir, 'Missed.txt'), 'utf8'), 'Missed\nbody\n');
+    assert.equal(Object.hasOwn(loadState(env.dir).pages, missedId), true);
+    // 本当に削除されたページは、今までどおり消す。
+    assert.match(result.output, /^deleted: Gone\.txt$/m);
+    assert.ok(!existsSync(join(env.dir, 'Gone.txt')));
+    assert.equal(Object.hasOwn(loadState(env.dir).pages, goneId), false);
+  } finally { env.close(); }
+});

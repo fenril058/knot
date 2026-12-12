@@ -524,8 +524,23 @@ async function fetchPullDetail(
   return { detail };
 }
 
+// 一覧は 1 時点の snapshot ではなく、offset で区切って読む間に別のページが追加・削除・rename されると、
+// ページを 1 つ見落としても件数が合うことがある。一覧に無かっただけではローカルのファイルを消さず、
+// pageId で server に無いことを確かめてから消す（#120）。
+async function confirmRemoteDeleted(ctx: PullContext, pageId: string): Promise<PageOutcome | null> {
+  const st = ctx.state.pages[pageId]!;
+  let exists;
+  try {
+    exists = await ctx.client.pageExists(pageId, st.title);
+  } catch (e) {
+    if (is401(e)) return { kind: 'abort', message: e.message };
+    return warn(`skipped (could not confirm remote deletion): ${st.filename}`);
+  }
+  return exists ? warn(`kept (missing from the page list but exists on remote; pull again): ${st.filename}`) : null;
+}
+
 async function applyPullAction(ctx: PullContext, action: PullAction): Promise<PageOutcome> {
-  if (action.kind === 'delete-local') return pullDeleteLocal(ctx, action.pageId);
+  if (action.kind === 'delete-local') return await confirmRemoteDeleted(ctx, action.pageId) ?? pullDeleteLocal(ctx, action.pageId);
   if (action.kind === 'keep-deleted') {
     return warn(`kept (deleted on remote, locally modified): ${ctx.state.pages[action.pageId]!.filename}`);
   }

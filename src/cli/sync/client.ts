@@ -16,6 +16,7 @@ export class SyncHttpError extends Error {
 export type SyncClient = {
   listPages(): Promise<PageEntry[]>;
   getPage(title: string): Promise<RemotePage | null>;
+  pageExists(pageId: string, title: string): Promise<boolean>;
   putText(title: string, pageId: string | null, baseVersion: number, text: string): Promise<PutTextResult>;
 };
 
@@ -76,6 +77,19 @@ export function makeSyncClient(opts: {
     return { id: body.id, title: body.title, version: body.version, text: body.lines.map((l) => l.text).join('\n') };
   };
 
+  // pageId で、そのページが server にまだあるかを確かめる。read API は pageId を渡すとそれでページを選び、
+  // URL のタイトルは URL の形のためだけに使う。別のページが返ったら（pageId を扱わない server など）、
+  // あるかどうかを決められないので例外にする。
+  const pageExists = async (pageId: string, title: string): Promise<boolean> => {
+    const res = await get(`/api/pages/${projectSeg}/${encodeTitleForUrl(title)}?pageId=${encodeURIComponent(pageId)}`);
+    if (res.status === 404) return false;
+    if (!res.ok) throw new SyncHttpError(`get page failed: ${res.status}`, res.status);
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    const body = (await res.json()) as { id?: unknown };
+    if (body.id !== pageId) throw new SyncHttpError('get page by id returned another page');
+    return true;
+  };
+
   const putText = async (
     title: string,
     pageId: string | null,
@@ -99,5 +113,5 @@ export function makeSyncClient(opts: {
     return { kind: 'ok', version: body.version };
   };
 
-  return { listPages, getPage, putText };
+  return { listPages, getPage, pageExists, putText };
 }
