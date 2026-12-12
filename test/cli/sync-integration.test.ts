@@ -1128,3 +1128,38 @@ void test('pull: 削除を確かめた後にローカルのファイルを読め
     }
   } finally { env.close(); }
 });
+
+// タイトルはファイルシステムの 1 つの名前の上限（多くは 255 バイト）を超えうる。そのページで pull 全体を止めず、
+// 知らせて飛ばし、ほかのページは同期する（#124）。
+void test('pull: ファイル名が長すぎるページは、pull を止めずに知らせて飛ばす', async () => {
+  const env = await makeEnv({ listen: false });
+  try {
+    const longTitle = 'あ'.repeat(100); // UTF-8 で 300 バイト
+    const longId = await seedPage(env.storage, env.projectId, longTitle, ['body'], env.clock.t);
+    const renamedId = await seedPage(env.storage, env.projectId, 'Renamed later', ['body'], env.clock.t + 1);
+    await seedPage(env.storage, env.projectId, 'Short', ['body'], env.clock.t + 2);
+
+    const first = await runSync(['pull', '--dir', env.dir], { fetchFn: env.fetchFn });
+    assert.equal(first.exitCode, 1, first.output);
+    assert.match(first.output, new RegExp(`^skipped \\(filename too long\\): ${longTitle}\\.txt$`, 'm'));
+    assert.equal(readFileSync(join(env.dir, 'Short.txt'), 'utf8'), 'Short\nbody\n');
+    assert.equal(readFileSync(join(env.dir, 'Renamed later.txt'), 'utf8'), 'Renamed later\nbody\n');
+    assert.equal(Object.hasOwn(loadState(env.dir).pages, longId), false);
+
+    // 追跡しているページが長いタイトルへ rename されたときも、旧ファイルと state をそのまま残す。
+    const renamed = await env.storage.getPageById(renamedId);
+    env.clock.t += 10;
+    const result = await env.storage.renamePage({
+      projectId: env.projectId, pageId: renamedId, baseVersion: renamed!.version, newTitle: `${longTitle}2`,
+      rewriteLinks: false, actorId: 'u', now: env.clock.t,
+    });
+    assert.equal(result.kind, 'applied');
+    const before = loadState(env.dir).pages[renamedId];
+    const second = await runSync(['pull', '--dir', env.dir], { fetchFn: env.fetchFn });
+    assert.equal(second.exitCode, 1, second.output);
+    assert.match(second.output, new RegExp(`^skipped \\(filename too long\\): ${longTitle}2\\.txt$`, 'm'));
+    assert.equal(readFileSync(join(env.dir, 'Renamed later.txt'), 'utf8'), 'Renamed later\nbody\n');
+    assert.deepEqual(loadState(env.dir).pages[renamedId], before);
+    assert.ok(!existsSync(join(env.dir, '.knot', 'pending-pull-rename.json')));
+  } finally { env.close(); }
+});

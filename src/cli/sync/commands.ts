@@ -482,9 +482,18 @@ function pullWrite(ctx: PullContext, pageId: string, detail: RemotePage): PageOu
   // ファイル操作より先に記録し、どの段階で停止しても次回 pull で同じ新ファイルを追跡し直せるようにする。
   if (pending !== undefined) savePendingPullRename(ctx.dir, pending);
   const targetPath = join(ctx.dir, filename);
-  const written = pending === undefined
-    ? writeWithoutSymlinks(ctx.dir, targetPath, `${detail.text}\n`)
-    : writeAtomicallyWithoutSymlinks(ctx.dir, targetPath, `${detail.text}\n`, ctx.writePullRenameContents);
+  let written;
+  try {
+    written = pending === undefined
+      ? writeWithoutSymlinks(ctx.dir, targetPath, `${detail.text}\n`)
+      : writeAtomicallyWithoutSymlinks(ctx.dir, targetPath, `${detail.text}\n`, ctx.writePullRenameContents);
+  } catch (error) {
+    // タイトルはファイルシステムの 1 つの名前の上限（多くは 255 バイト）を超えうる。そのページだけ飛ばし、
+    // pull 全体は止めない。rename なら旧ファイルと state はそのまま残る（#124）。
+    if (!hasErrorCode(error, 'ENAMETOOLONG')) throw error;
+    if (pending !== undefined) clearPendingPullRename(ctx.dir);
+    return warn(`skipped (filename too long): ${filename}`);
+  }
   if (written === 'exists') {
     clearPendingPullRename(ctx.dir);
     return warn(`skipped (filename appeared during pull): ${filename}`);
