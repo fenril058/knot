@@ -78,7 +78,40 @@ test('プロジェクト一覧から keyboard で作成し、入力エラーと�
   await expect(name).not.toHaveAttribute('aria-invalid', 'true');
 });
 
-test('作成中に名前を変更すると古い request を待たずに再送信できる', async ({ page }) => {
+// 作成の要求を中止しても、server で作成が確定していることがある。応答が届くまで次の要求を送らない（#112）。
+test('作成中に名前を変えても、作成が確定した後に別のプロジェクトを作らない', async ({ page }) => {
+  await loginProjectE2e(page);
+  await page.goto('/');
+
+  // 要求は server まで届けて作成を確定させ、応答だけを遅らせる。
+  const responseGate = deferred();
+  const committed = deferred();
+  await page.route('**/api/knot/projects/committed-name', async (route) => {
+    const response = await route.fetch();
+    committed.resolve();
+    await responseGate.promise;
+    await route.fulfill({ response }).catch(() => undefined);
+  });
+
+  const name = page.locator('#create-project-name');
+  const createButton = page.getByRole('button', { name: 'プロジェクトを作成' });
+  await name.fill('committed-name');
+  await name.press('Enter');
+  await committed.promise;
+  try {
+    await name.fill('changed-name');
+    await name.press('Enter');
+    await expect(createButton).toBeDisabled();
+  } finally {
+    responseGate.resolve();
+  }
+  // 確定した作成の結果へ進み、変えた後の名前のプロジェクトは作らない。
+  await expect(page).toHaveURL(/\/committed-name$/);
+  await expect(page.getByRole('heading', { name: 'committed-name' })).toBeVisible();
+  expect((await page.request.get('/api/pages/changed-name')).status()).toBe(404);
+});
+
+test('作成に失敗した要求の応答が届いた後は、変えた名前で作成できる', async ({ page }) => {
   await loginProjectE2e(page);
   await page.goto('/');
 
@@ -91,19 +124,20 @@ test('作成中に名前を変更すると古い request を待たずに再送�
   });
 
   const name = page.locator('#create-project-name');
+  const error = page.locator('#create-project-error');
   const createButton = page.getByRole('button', { name: 'プロジェクトを作成' });
   await name.fill('pending-name');
   await name.press('Enter');
   await staleRequestStarted.promise;
   await expect(createButton).toBeDisabled();
+  await name.fill('resubmitted-name');
+  await expect(createButton).toBeDisabled();
 
-  try {
-    await name.fill('resubmitted-name');
-    await expect(createButton).toBeEnabled();
-    await name.press('Enter');
-  } finally {
-    staleRequestGate.resolve();
-  }
+  staleRequestGate.resolve();
+  // 名前を変えた後に届いた失敗は、今の入力の誤りとしては示さない。
+  await expect(createButton).toBeEnabled();
+  await expect(error).toBeHidden();
+  await name.press('Enter');
   await expect(page).toHaveURL(/\/resubmitted-name$/);
   await expect(page.getByRole('heading', { name: 'resubmitted-name' })).toBeVisible();
 });
