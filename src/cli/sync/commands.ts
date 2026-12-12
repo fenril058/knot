@@ -465,9 +465,31 @@ function pullConflict(ctx: PullContext, pageId: string, detail: RemotePage): Pag
   return warn(`conflict: ${filename} (remote copy in .knot/conflicts/${pageId}/)`);
 }
 
+// 追跡しているファイルが、計画の前提どおり state のまま（または無い）かを確かめる。途中に symlink がある
+// パスは読まない（同期ディレクトリの外を読まない）。
+function checkLocalUnchanged(dir: string, st: PageState): 'unchanged' | 'changed' | 'symlink' | 'unreadable' {
+  const path = join(dir, st.filename);
+  if (hasSymlinkWithin(dir, path)) return 'symlink';
+  let hash;
+  try {
+    hash = localContentHash(path);
+  } catch {
+    return 'unreadable';
+  }
+  return hash === undefined || hash === st.contentHash ? 'unchanged' : 'changed';
+}
+
 function pullWrite(ctx: PullContext, pageId: string, detail: RemotePage): PageOutcome {
   // リネームなら新ファイルを書いてから旧ファイルを消す（write 失敗時に両方失わない）
   const prev = ctx.state.pages[pageId];
+  if (prev !== undefined) {
+    // 書くと決めたのは、計画の時にローカルが state のまま（または無い）だったから。詳細を取りに行く間に
+    // 編集・作成されていれば、上書きも rename での削除もしない（#121）。symlink は、下の書き込みと削除の
+    // 検査で拒否する。
+    const local = checkLocalUnchanged(ctx.dir, prev);
+    if (local === 'changed') return warn(`skipped (local changed during pull): ${prev.filename}`);
+    if (local === 'unreadable') return warn(`skipped (could not read local file): ${prev.filename}`);
+  }
   const filename = prev !== undefined && titleLc(prev.title) === titleLc(detail.title)
     ? prev.filename
     : chooseFilename(ctx.dir, ctx.state, pageId, detail.title);
@@ -551,17 +573,10 @@ async function confirmRemoteDeleted(ctx: PullContext, pageId: string): Promise<P
   // 確かめる応答を待つ間にローカルで編集・作り直されていれば、消さずに残す。途中に symlink があるパスは
   // 読まずに（同期ディレクトリの外を読まない）、ここで拒否する。削除の側の検査まで待つと、その間に
   // 通常のファイルへ差し替えられたとき、内容を比べないまま消すことになる。
-  const path = join(ctx.dir, st.filename);
-  if (hasSymlinkWithin(ctx.dir, path)) return warn(`skipped (refusing to delete through symlink): ${st.filename}`);
-  let localHash;
-  try {
-    localHash = localContentHash(path);
-  } catch {
-    return warn(`skipped (could not read local file): ${st.filename}`);
-  }
-  if (localHash !== undefined && localHash !== st.contentHash) {
-    return warn(`kept (deleted on remote, locally modified): ${st.filename}`);
-  }
+  const local = checkLocalUnchanged(ctx.dir, st);
+  if (local === 'symlink') return warn(`skipped (refusing to delete through symlink): ${st.filename}`);
+  if (local === 'unreadable') return warn(`skipped (could not read local file): ${st.filename}`);
+  if (local === 'changed') return warn(`kept (deleted on remote, locally modified): ${st.filename}`);
   return null;
 }
 
