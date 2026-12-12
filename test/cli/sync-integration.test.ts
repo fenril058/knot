@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -1095,5 +1095,36 @@ void test('pull: server で削除されたことを確かめる間にローカ�
     assert.equal(result.exitCode, 1, result.output);
     assert.match(result.output, /^kept \(deleted on remote, locally modified\): Gone\.txt$/m);
     assert.equal(readFileSync(join(env.dir, 'Gone.txt'), 'utf8'), 'Gone\nlocal edit\n');
+  } finally { env.close(); }
+});
+
+// root は読めない権限のファイルも読めるので、読めない状態を作れない。
+void test('pull: 削除を確かめた後にローカルのファイルを読めなければ、消さずに知らせて続ける', {
+  skip: process.platform === 'win32' || process.getuid?.() === 0,
+}, async () => {
+  const env = await makeEnv({ listen: false });
+  try {
+    const goneId = await seedPage(env.storage, env.projectId, 'Gone', ['body'], env.clock.t);
+    await runSync(['pull', '--dir', env.dir], { fetchFn: env.fetchFn });
+    const gone = await env.storage.getPageById(goneId);
+    env.clock.t += 10;
+    await env.storage.deletePage({
+      projectId: env.projectId, pageId: goneId, baseVersion: gone!.version, actorId: 'u', now: env.clock.t,
+    });
+    const unreadableWhileConfirming: typeof fetch = async (input, init) => {
+      const href = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (new URL(href).searchParams.get('pageId') === goneId) chmodSync(join(env.dir, 'Gone.txt'), 0o000);
+      return env.fetchFn!(input, init);
+    };
+
+    try {
+      const result = await runSync(['pull', '--dir', env.dir], { fetchFn: unreadableWhileConfirming });
+      assert.equal(result.exitCode, 1, result.output);
+      assert.match(result.output, /^skipped \(could not read local file\): Gone\.txt$/m);
+      assert.ok(existsSync(join(env.dir, 'Gone.txt')));
+      assert.equal(Object.hasOwn(loadState(env.dir).pages, goneId), true);
+    } finally {
+      chmodSync(join(env.dir, 'Gone.txt'), 0o644);
+    }
   } finally { env.close(); }
 });

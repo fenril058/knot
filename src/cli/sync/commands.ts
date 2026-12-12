@@ -538,10 +538,16 @@ async function confirmRemoteDeleted(ctx: PullContext, pageId: string): Promise<P
   }
   if (exists) return warn(`kept (missing from the page list but exists on remote; pull again): ${st.filename}`);
   // 確かめる応答を待つ間にローカルで編集・作り直されていれば、消さずに残す。途中に symlink があるパスは
-  // 読まずに、削除の側の symlink の検査で拒否させる（同期ディレクトリの外を読まない）。
+  // 読まずに（同期ディレクトリの外を読まない）、ここで拒否する。削除の側の検査まで待つと、その間に
+  // 通常のファイルへ差し替えられたとき、内容を比べないまま消すことになる。
   const path = join(ctx.dir, st.filename);
-  if (hasSymlinkWithin(ctx.dir, path)) return null;
-  const localHash = localContentHash(path);
+  if (hasSymlinkWithin(ctx.dir, path)) return warn(`skipped (refusing to delete through symlink): ${st.filename}`);
+  let localHash;
+  try {
+    localHash = localContentHash(path);
+  } catch {
+    return warn(`skipped (could not read local file): ${st.filename}`);
+  }
   if (localHash !== undefined && localHash !== st.contentHash) {
     return warn(`kept (deleted on remote, locally modified): ${st.filename}`);
   }
