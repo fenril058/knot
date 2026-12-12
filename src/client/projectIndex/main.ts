@@ -15,9 +15,14 @@ let inputVersion = 0;
 // 送った後に名前を変えて送り直せるようにすると、確定した作成と送り直した作成の 2 つが残る（#112）。
 let submitting = false;
 
-function showError(message: string): void {
+function showMessage(message: string): void {
   errorMessage.textContent = message;
   errorMessage.hidden = false;
+}
+
+// 今の入力の誤りとして示す。
+function showError(message: string): void {
+  showMessage(message);
   projectName.setAttribute('aria-invalid', 'true');
   projectName.focus();
 }
@@ -74,8 +79,11 @@ createForm.addEventListener('submit', (event) => {
       window.location.assign(`/${encodeURIComponent(project.name)}`);
     } catch {
       // 応答が届かなくても、server で作成が確定していることがある。client からは見分けられないので、名前を
-      // 変えていても示し、送った名前のプロジェクトが作られたかを確かめてもらう。
-      showError(`「${submittedName}」を作成できたか確かめられませんでした。再読み込みして、プロジェクト一覧で確かめてください。`);
+      // 変えていても示し、送った名前のプロジェクトが作られたかを確かめてもらう。名前を変えていれば、今の入力の
+      // 誤りではないので、入力欄を不正とせず、focus も動かさない。
+      const message = `「${submittedName}」を作成できたか確かめられませんでした。再読み込みして、プロジェクト一覧で確かめてください。`;
+      if (submittedInputVersion === inputVersion) showError(message);
+      else showMessage(message);
     } finally {
       // 作成したプロジェクトへの遷移が終わるまでは、次の要求を送らない。
       if (!navigating) {
@@ -84,6 +92,14 @@ createForm.addEventListener('submit', (event) => {
       }
     }
   })();
+});
+
+// 作成したプロジェクトから戻ると、遷移を始めたときの状態（送信中）のまま back/forward cache から復元される
+// ことがあるので、また作成できるようにする。
+window.addEventListener('pageshow', (event) => {
+  if (!event.persisted) return;
+  submitting = false;
+  createButton.disabled = false;
 });
 
 projectName.addEventListener('input', () => {

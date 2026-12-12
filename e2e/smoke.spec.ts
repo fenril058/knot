@@ -60,22 +60,27 @@ test('プロジェクト一覧から keyboard で作成し、入力エラーと�
   await expect(error).toBeHidden();
   await expect(name).not.toHaveAttribute('aria-invalid', 'true');
 
-  const staleNetworkHandled = deferred();
+  const staleNetworkGate = deferred();
+  const staleNetworkStarted = deferred();
   await page.route('**/api/knot/projects/stale-network-error', async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    staleNetworkStarted.resolve();
+    await staleNetworkGate.promise;
     await route.abort('failed').catch(() => undefined);
-    staleNetworkHandled.resolve();
   });
   await name.fill('stale-network-error');
-  const staleNetworkRequest = page.waitForRequest('**/api/knot/projects/stale-network-error');
   await name.press('Enter');
   await expect(page.getByRole('button', { name: 'プロジェクトを作成' })).toBeDisabled();
-  await staleNetworkRequest;
-  await name.fill('corrected-after-network-error');
-  await staleNetworkHandled.promise;
+  await staleNetworkStarted.promise;
+  try {
+    await name.fill('corrected-after-network-error');
+  } finally {
+    staleNetworkGate.resolve();
+  }
   // 応答が届かなかった要求は、server で作成が確定したかを client から見分けられないので、名前を変えた後でも
-  // 送った名前を示して確かめてもらう（#112）。
+  // 送った名前を示して確かめてもらう。今の入力の誤りではないので、入力欄は不正としない（#112）。
+  await expect(error).toBeVisible();
   await expect(error).toContainText('「stale-network-error」を作成できたか確かめられませんでした');
+  await expect(name).not.toHaveAttribute('aria-invalid', 'true');
   await expect(page.getByRole('button', { name: 'プロジェクトを作成' })).toBeEnabled();
 });
 
