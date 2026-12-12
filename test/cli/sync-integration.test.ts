@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -1026,5 +1026,105 @@ void test('pull: Object.prototype の名前と同じページ ID も、別々の
     assert.equal(second.exitCode, 0, second.output);
     assert.deepEqual(loadState(env.dir), state);
     assert.equal((await runSync(['status', '--dir', env.dir, '--remote'], deps)).output, 'clean');
+  } finally { env.close(); }
+});
+
+// 一覧は offset で区切って読むので、読む間に別のページの追加・削除・rename があると、ページを 1 つ見落としても
+// 件数が合うことがある。一覧に無かっただけでは消さず、pageId で server に無いことを確かめてから消す（#120）。
+void test('pull: 一覧で見落としたページは、server にあればローカルのファイルを消さない', async () => {
+  const env = await makeEnv({ listen: false });
+  try {
+    const missedId = await seedPage(env.storage, env.projectId, 'Missed', ['body'], env.clock.t);
+    const goneId = await seedPage(env.storage, env.projectId, 'Gone', ['body'], env.clock.t + 1);
+    await runSync(['pull', '--dir', env.dir], { fetchFn: env.fetchFn });
+    // Missed は server で rename する。state のタイトルではもう見つからないので、pageId で確かめる必要がある。
+    const missed = await env.storage.getPageById(missedId);
+    env.clock.t += 10;
+    const renamed = await env.storage.renamePage({
+      projectId: env.projectId, pageId: missedId, baseVersion: missed!.version, newTitle: 'Missed renamed',
+      rewriteLinks: false, actorId: 'u', now: env.clock.t,
+    });
+    assert.equal(renamed.kind, 'applied');
+    // Gone は本当に削除する。
+    const gone = await env.storage.getPageById(goneId);
+    env.clock.t += 10;
+    await env.storage.deletePage({
+      projectId: env.projectId, pageId: goneId, baseVersion: gone!.version, actorId: 'u', now: env.clock.t,
+    });
+    // 一覧から Missed を落とし、件数もそれに合わせる（見落としても件数が合った状態）。
+    const listMissingPage: typeof fetch = async (input, init) => {
+      const response = await env.fetchFn!(input, init);
+      const href = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (new URL(href).pathname !== '/api/pages/notes') return response;
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+      const body = await response.json() as { count: number; pages: Array<{ id: string }> };
+      const pages = body.pages.filter((page) => page.id !== missedId);
+      return Response.json({ ...body, count: body.count - (body.pages.length - pages.length), pages });
+    };
+
+    const result = await runSync(['pull', '--dir', env.dir], { fetchFn: listMissingPage });
+    assert.equal(result.exitCode, 1, result.output);
+    assert.match(result.output, /^kept \(missing from the page list but exists on remote; pull again\): Missed\.txt$/m);
+    assert.equal(readFileSync(join(env.dir, 'Missed.txt'), 'utf8'), 'Missed\nbody\n');
+    assert.equal(Object.hasOwn(loadState(env.dir).pages, missedId), true);
+    // 本当に削除されたページは、今までどおり消す。
+    assert.match(result.output, /^deleted: Gone\.txt$/m);
+    assert.ok(!existsSync(join(env.dir, 'Gone.txt')));
+    assert.equal(Object.hasOwn(loadState(env.dir).pages, goneId), false);
+  } finally { env.close(); }
+});
+
+void test('pull: server で削除されたことを確かめる間にローカルで編集されたファイルは消さない', async () => {
+  const env = await makeEnv({ listen: false });
+  try {
+    const goneId = await seedPage(env.storage, env.projectId, 'Gone', ['body'], env.clock.t);
+    await runSync(['pull', '--dir', env.dir], { fetchFn: env.fetchFn });
+    const gone = await env.storage.getPageById(goneId);
+    env.clock.t += 10;
+    await env.storage.deletePage({
+      projectId: env.projectId, pageId: goneId, baseVersion: gone!.version, actorId: 'u', now: env.clock.t,
+    });
+    // 削除を確かめる要求（pageId つきのページの読み込み）の応答を待つ間に、ローカルで編集する。
+    const editWhileConfirming: typeof fetch = async (input, init) => {
+      const href = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (new URL(href).searchParams.get('pageId') === goneId) writeFileSync(join(env.dir, 'Gone.txt'), 'Gone\nlocal edit\n');
+      return env.fetchFn!(input, init);
+    };
+
+    const result = await runSync(['pull', '--dir', env.dir], { fetchFn: editWhileConfirming });
+    assert.equal(result.exitCode, 1, result.output);
+    assert.match(result.output, /^kept \(deleted on remote, locally modified\): Gone\.txt$/m);
+    assert.equal(readFileSync(join(env.dir, 'Gone.txt'), 'utf8'), 'Gone\nlocal edit\n');
+  } finally { env.close(); }
+});
+
+// root は読めない権限のファイルも読めるので、読めない状態を作れない。
+void test('pull: 削除を確かめた後にローカルのファイルを読めなければ、消さずに知らせて続ける', {
+  skip: process.platform === 'win32' || process.getuid?.() === 0,
+}, async () => {
+  const env = await makeEnv({ listen: false });
+  try {
+    const goneId = await seedPage(env.storage, env.projectId, 'Gone', ['body'], env.clock.t);
+    await runSync(['pull', '--dir', env.dir], { fetchFn: env.fetchFn });
+    const gone = await env.storage.getPageById(goneId);
+    env.clock.t += 10;
+    await env.storage.deletePage({
+      projectId: env.projectId, pageId: goneId, baseVersion: gone!.version, actorId: 'u', now: env.clock.t,
+    });
+    const unreadableWhileConfirming: typeof fetch = async (input, init) => {
+      const href = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (new URL(href).searchParams.get('pageId') === goneId) chmodSync(join(env.dir, 'Gone.txt'), 0o000);
+      return env.fetchFn!(input, init);
+    };
+
+    try {
+      const result = await runSync(['pull', '--dir', env.dir], { fetchFn: unreadableWhileConfirming });
+      assert.equal(result.exitCode, 1, result.output);
+      assert.match(result.output, /^skipped \(could not read local file\): Gone\.txt$/m);
+      assert.ok(existsSync(join(env.dir, 'Gone.txt')));
+      assert.equal(Object.hasOwn(loadState(env.dir).pages, goneId), true);
+    } finally {
+      chmodSync(join(env.dir, 'Gone.txt'), 0o644);
+    }
   } finally { env.close(); }
 });
