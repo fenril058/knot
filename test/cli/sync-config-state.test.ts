@@ -23,10 +23,12 @@ void test('normalizeBaseUrl: 末尾スラッシュを除去し origin+path を�
 });
 
 void test('normalizeBaseUrl: userinfo・非 http(s)・query を拒否する', () => {
-  assert.throws(() => normalizeBaseUrl('http://user:pw@host/'), CliError);
-  assert.throws(() => normalizeBaseUrl('ftp://host/'), CliError);
-  assert.throws(() => normalizeBaseUrl('http://host/?q=1'), CliError);
-  assert.throws(() => normalizeBaseUrl('not a url'), CliError);
+  // https にして、平文の HTTP の検査より後の、それぞれの検査で拒否されることを確かめる。
+  assert.throws(() => normalizeBaseUrl('https://user:pw@host/'), { name: 'CliError', message: /userinfo/ });
+  assert.throws(() => normalizeBaseUrl('ftp://host/'), { name: 'CliError', message: /must be http\(s\)/ });
+  assert.throws(() => normalizeBaseUrl('https://host/?q=1'), { name: 'CliError', message: /query or fragment/ });
+  assert.throws(() => normalizeBaseUrl('https://host/#f'), { name: 'CliError', message: /query or fragment/ });
+  assert.throws(() => normalizeBaseUrl('not a url'), { name: 'CliError', message: /invalid url/ });
 });
 
 // PAT は毎回の要求のヘッダに載るので、平文の HTTP で送るのは loopback の開発用の server だけにする（#123）。
