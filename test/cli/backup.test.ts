@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   lstatSync,
@@ -46,7 +47,10 @@ async function populatedData(root: string): Promise<{ dataDir: string; attachmen
     db.prepare(
       `INSERT INTO attachments (id, project_id, filename, content_type, size, sha256, actor_id, created)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(attachmentId, project.id, 'note.txt', 'text/plain', contents.length, 'test-sha256', actor.id, 1_751_000_000);
+    ).run(
+      attachmentId, project.id, 'note.txt', 'text/plain', Buffer.byteLength(contents),
+      createHash('sha256').update(contents).digest('hex'), actor.id, 1_751_000_000,
+    );
   } finally {
     db.close();
   }
@@ -102,6 +106,29 @@ void test('添付実体が欠けると部分出力を消し、同じ引数で再
   writeFileSync(sourceFile, 'restorable attachment');
   assert.match(await runBackup(dataDir, outDir), /1 attachments verified/);
 });
+
+// backup に写した実体が、snapshot の DB にある size と sha256 に合うことを確かめる。存在だけを見ると、壊れた実体や、
+// 写した後に元で直された実体の古い bytes を、成功した backup として残す（#125）。
+for (const [label, corrupted] of [
+  ['同じ長さで中身が違う', 'restorable attachmenT'],
+  ['長さが違う', 'restorable attachment, truncated?'],
+] as const) {
+  void test(`添付実体が DB の size・sha256 と合わない（${label}）と部分出力を消し、直した後に再実行できる`, async (t) => {
+    const root = tempRoot();
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const { dataDir, attachmentId } = await populatedData(root);
+    const outDir = join(root, 'backup');
+    const sourceFile = join(dataDir, 'files', attachmentId);
+    writeFileSync(sourceFile, corrupted);
+
+    await assert.rejects(runBackup(dataDir, outDir), new RegExp(`attachment files do not match the database: ${attachmentId}`));
+    assert.equal(existsSync(outDir), false);
+    assert.deepEqual(readdirSync(root).filter((name) => name !== basename(dataDir)), []);
+
+    writeFileSync(sourceFile, 'restorable attachment');
+    assert.match(await runBackup(dataDir, outDir), /1 attachments verified/);
+  });
+}
 
 void test('既存 outDir と同一・相互包含パスを拒否する', async (t) => {
   const root = tempRoot();
