@@ -43,6 +43,7 @@ createForm.addEventListener('submit', (event) => {
   };
 
   void (async () => {
+    let navigating = false;
     try {
       const response = await fetch(`/api/knot/projects/${encodeURIComponent(submittedName)}`, {
         method: 'POST',
@@ -69,12 +70,18 @@ createForm.addEventListener('submit', (event) => {
         return;
       }
       // 送った後に名前を変えていても、作成は確定しているので、作成したプロジェクトへ進む。
+      navigating = true;
       window.location.assign(`/${encodeURIComponent(project.name)}`);
     } catch {
-      showFailure('通信に失敗しました。接続を確認して、もう一度お試しください。');
+      // 応答が届かなくても、server で作成が確定していることがある。client からは見分けられないので、名前を
+      // 変えていても示し、送った名前のプロジェクトが作られたかを確かめてもらう。
+      showError(`「${submittedName}」を作成できたか確かめられませんでした。再読み込みして、プロジェクト一覧で確かめてください。`);
     } finally {
-      submitting = false;
-      createButton.disabled = false;
+      // 作成したプロジェクトへの遷移が終わるまでは、次の要求を送らない。
+      if (!navigating) {
+        submitting = false;
+        createButton.disabled = false;
+      }
     }
   })();
 });
