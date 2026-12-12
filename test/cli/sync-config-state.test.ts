@@ -23,10 +23,31 @@ void test('normalizeBaseUrl: 末尾スラッシュを除去し origin+path を�
 });
 
 void test('normalizeBaseUrl: userinfo・非 http(s)・query を拒否する', () => {
-  assert.throws(() => normalizeBaseUrl('http://user:pw@host/'), CliError);
-  assert.throws(() => normalizeBaseUrl('ftp://host/'), CliError);
-  assert.throws(() => normalizeBaseUrl('http://host/?q=1'), CliError);
-  assert.throws(() => normalizeBaseUrl('not a url'), CliError);
+  // https にして、平文の HTTP の検査より後の、それぞれの検査で拒否されることを確かめる。
+  assert.throws(() => normalizeBaseUrl('https://user:pw@host/'), { name: 'CliError', message: /userinfo/ });
+  assert.throws(() => normalizeBaseUrl('ftp://host/'), { name: 'CliError', message: /must be http\(s\)/ });
+  assert.throws(() => normalizeBaseUrl('https://host/?q=1'), { name: 'CliError', message: /query or fragment/ });
+  assert.throws(() => normalizeBaseUrl('https://host/#f'), { name: 'CliError', message: /query or fragment/ });
+  assert.throws(() => normalizeBaseUrl('not a url'), { name: 'CliError', message: /invalid url/ });
+});
+
+// PAT は毎回の要求のヘッダに載るので、平文の HTTP で送るのは loopback の開発用の server だけにする（#123）。
+void test('normalizeBaseUrl: http は loopback の host だけに許し、それ以外は https を要る', () => {
+  assert.equal(normalizeBaseUrl('https://example.com'), 'https://example.com');
+  assert.equal(normalizeBaseUrl('http://127.0.0.1:3000'), 'http://127.0.0.1:3000');
+  assert.equal(normalizeBaseUrl('http://localhost:3000'), 'http://localhost:3000');
+  assert.equal(normalizeBaseUrl('http://[::1]:3000'), 'http://[::1]:3000');
+  assert.throws(() => normalizeBaseUrl('http://example.com'), CliError);
+  assert.throws(() => normalizeBaseUrl('http://192.168.0.10:3000'), CliError);
+});
+
+void test('loadSyncConfig: 手で書き換えた config の url も検査する', () => {
+  const dir = tmp();
+  try {
+    mkdirSync(join(dir, '.knot'));
+    writeFileSync(join(dir, '.knot', 'config.json'), JSON.stringify({ url: 'http://example.com', project: 'notes' }));
+    assert.throws(() => loadSyncConfig(dir), CliError);
+  } finally { rmSync(dir, { recursive: true }); }
 });
 
 void test('config の round-trip', () => {
