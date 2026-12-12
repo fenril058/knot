@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { backup } from 'node:sqlite';
 import {
   chmodSync,
@@ -11,6 +13,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
 } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createDatabaseFile, openDatabase } from '../storage/db.ts';
@@ -87,20 +90,36 @@ export async function runBackup(dataDir: string, outDir: string): Promise<string
     }
 
     const snapshotDb = openDatabase(join(tempDir, 'knot.db'));
-    let attachmentIds: string[];
+    let attachments: { id: string; size: number; sha256: string }[];
     try {
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-      attachmentIds = (snapshotDb.prepare('SELECT id FROM attachments ORDER BY id').all() as { id: string }[])
-        .map((row) => row.id);
+      attachments = snapshotDb.prepare('SELECT id, size, sha256 FROM attachments ORDER BY id').all() as {
+        id: string; size: number; sha256: string;
+      }[];
     } finally {
       snapshotDb.close();
     }
-    const missing = attachmentIds.filter((id) => !existsSync(join(tempDir!, 'files', id)));
+    const missing = attachments.filter(({ id }) => !existsSync(join(tempDir!, 'files', id))).map(({ id }) => id);
     if (missing.length > 0) throw new CliError(`backup missing attachment files: ${missing.join(', ')}`);
+    // 存在だけでなく、backup に写した実体（元ではなく、復元される方）が snapshot の size と sha256 に合うことを
+    // 確かめる。元の実体が壊れていたり、写した後に元で直されたりすると、古い bytes が残る（#125）。
+    const mismatched: string[] = [];
+    for (const { id, size, sha256 } of attachments) {
+      // 大きさを先に比べ、記録より大きいファイルを丸ごと読まない。
+      const path = join(tempDir, 'files', id);
+      if (statSync(path).size !== size) {
+        mismatched.push(id);
+        continue;
+      }
+      if (createHash('sha256').update(await readFile(path)).digest('hex') !== sha256) mismatched.push(id);
+    }
+    if (mismatched.length > 0) {
+      throw new CliError(`backup attachment files do not match the database: ${mismatched.join(', ')}`);
+    }
 
     renameSync(tempDir, realOut);
     tempDir = undefined;
-    return `backed up to ${realOut} (${attachmentIds.length} attachments verified)`;
+    return `backed up to ${realOut} (${attachments.length} attachments verified)`;
   } catch (error) {
     if (tempDir !== undefined) rmSync(tempDir, { recursive: true, force: true });
     if (error instanceof CliError) throw error;
