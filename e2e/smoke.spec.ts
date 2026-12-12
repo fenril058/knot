@@ -60,25 +60,98 @@ test('プロジェクト一覧から keyboard で作成し、入力エラーと�
   await expect(error).toBeHidden();
   await expect(name).not.toHaveAttribute('aria-invalid', 'true');
 
-  const staleNetworkHandled = deferred();
+  const staleNetworkGate = deferred();
+  const staleNetworkStarted = deferred();
   await page.route('**/api/knot/projects/stale-network-error', async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    staleNetworkStarted.resolve();
+    await staleNetworkGate.promise;
     await route.abort('failed').catch(() => undefined);
-    staleNetworkHandled.resolve();
   });
   await name.fill('stale-network-error');
-  const staleNetworkRequest = page.waitForRequest('**/api/knot/projects/stale-network-error');
   await name.press('Enter');
   await expect(page.getByRole('button', { name: 'プロジェクトを作成' })).toBeDisabled();
-  await staleNetworkRequest;
-  await name.fill('corrected-after-network-error');
-  await expect(page.getByRole('button', { name: 'プロジェクトを作成' })).toBeEnabled();
-  await staleNetworkHandled.promise;
-  await expect(error).toBeHidden();
+  await staleNetworkStarted.promise;
+  try {
+    await name.fill('corrected-after-network-error');
+  } finally {
+    staleNetworkGate.resolve();
+  }
+  // 応答が届かなかった要求は、server で作成が確定したかを client から見分けられないので、名前を変えた後でも
+  // 送った名前を示して確かめてもらう。今の入力の誤りではないので、入力欄は不正としない（#112）。
+  await expect(error).toBeVisible();
+  await expect(error).toContainText('「stale-network-error」を作成できたか確かめられませんでした');
   await expect(name).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByRole('button', { name: 'プロジェクトを作成' })).toBeEnabled();
 });
 
-test('作成中に名前を変更すると古い request を待たずに再送信できる', async ({ page }) => {
+// 作成の要求を中止しても、server で作成が確定していることがある。応答が届くまで次の要求を送らない（#112）。
+test('作成中に名前を変えても、作成が確定した後に別のプロジェクトを作らない', async ({ page }) => {
+  await loginProjectE2e(page);
+  await page.goto('/');
+
+  // 要求は server まで届けて作成を確定させ、応答だけを遅らせる。
+  const responseGate = deferred();
+  const committed = deferred();
+  await page.route('**/api/knot/projects/committed-name', async (route) => {
+    const response = await route.fetch();
+    committed.resolve();
+    await responseGate.promise;
+    await route.fulfill({ response }).catch(() => undefined);
+  });
+
+  const createRequests: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().includes('/api/knot/projects/')) createRequests.push(new URL(request.url()).pathname);
+  });
+  // 作成したプロジェクトへの遷移も遅らせる。
+  const navigationGate = deferred();
+  const navigationStarted = deferred();
+  await page.route((url) => url.pathname === '/committed-name', async (route) => {
+    navigationStarted.resolve();
+    await navigationGate.promise;
+    await route.continue().catch(() => undefined);
+  });
+
+  const name = page.locator('#create-project-name');
+  const createButton = page.getByRole('button', { name: 'プロジェクトを作成' });
+  await name.fill('committed-name');
+  await name.press('Enter');
+  await committed.promise;
+  try {
+    await name.fill('changed-name');
+    await name.press('Enter');
+    await expect(createButton).toBeDisabled();
+    // 応答が届いて遷移を始めた後、遷移が終わるまでも送らない。Playwright の操作は遷移の終わりを待つので、
+    // 遷移を始めたときに画面の中で名前を変えて送信する。
+    await page.evaluate(() => {
+      window.addEventListener('beforeunload', () => {
+        setTimeout(() => {
+          const input = document.querySelector<HTMLInputElement>('#create-project-name')!;
+          input.value = 'changed-again';
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          const form = document.querySelector<HTMLFormElement>('#create-project-form')!;
+          form.requestSubmit();
+          console.log('resubmitted during navigation');
+        }, 0);
+      }, { once: true });
+    });
+    const resubmitted = page.waitForEvent('console', (message) => message.text() === 'resubmitted during navigation');
+    responseGate.resolve();
+    await navigationStarted.promise;
+    await resubmitted;
+  } finally {
+    responseGate.resolve();
+    navigationGate.resolve();
+  }
+  // 確定した作成の結果へ進み、変えた後の名前のプロジェクトは作らない。
+  await expect(page).toHaveURL(/\/committed-name$/);
+  await expect(page.getByRole('heading', { name: 'committed-name' })).toBeVisible();
+  expect((await page.request.get('/api/pages/changed-name')).status()).toBe(404);
+  expect((await page.request.get('/api/pages/changed-again')).status()).toBe(404);
+  expect(createRequests).toEqual(['/api/knot/projects/committed-name']);
+});
+
+test('作成に失敗した要求の応答が届いた後は、変えた名前で作成できる', async ({ page }) => {
   await loginProjectE2e(page);
   await page.goto('/');
 
@@ -91,19 +164,20 @@ test('作成中に名前を変更すると古い request を待たずに再送�
   });
 
   const name = page.locator('#create-project-name');
+  const error = page.locator('#create-project-error');
   const createButton = page.getByRole('button', { name: 'プロジェクトを作成' });
   await name.fill('pending-name');
   await name.press('Enter');
   await staleRequestStarted.promise;
   await expect(createButton).toBeDisabled();
+  await name.fill('resubmitted-name');
+  await expect(createButton).toBeDisabled();
 
-  try {
-    await name.fill('resubmitted-name');
-    await expect(createButton).toBeEnabled();
-    await name.press('Enter');
-  } finally {
-    staleRequestGate.resolve();
-  }
+  staleRequestGate.resolve();
+  // 名前を変えた後に届いた失敗は、今の入力の誤りとしては示さない。
+  await expect(createButton).toBeEnabled();
+  await expect(error).toBeHidden();
+  await name.press('Enter');
   await expect(page).toHaveURL(/\/resubmitted-name$/);
   await expect(page.getByRole('heading', { name: 'resubmitted-name' })).toBeVisible();
 });
