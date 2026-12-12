@@ -383,7 +383,9 @@ function localContentHash(path: string): string | undefined {
     if (!stat.isFile() || stat.isSymbolicLink()) return undefined;
     return contentHash(canonicalizeText(readFileSync(path, 'utf8')));
   } catch (error) {
-    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') return undefined;
+    // 名前が長すぎるファイルは存在しえないので、無いものとして扱う。rename の中断記録に長すぎる名前が
+    // 残っていても、回復で pull 全体を止めずに記録を捨てられる（#124）。
+    if (hasErrorCode(error, 'ENOENT') || hasErrorCode(error, 'ENAMETOOLONG')) return undefined;
     throw error;
   }
 }

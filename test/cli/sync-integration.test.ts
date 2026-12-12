@@ -16,7 +16,7 @@ import { ulid } from '../../src/core/id.ts';
 import { seedPage } from '../helpers/pages.ts';
 import { contentHash } from '../../src/cli/sync/canonical.ts';
 import { runSync } from '../../src/cli/sync/commands.ts';
-import { loadState, saveState } from '../../src/cli/sync/state.ts';
+import { loadState, savePendingPullRename, saveState } from '../../src/cli/sync/state.ts';
 import { importCosense } from '../../src/application/importCosense.ts';
 
 type Env = {
@@ -1138,10 +1138,14 @@ void test('pull: ファイル名が長すぎるページは、pull を止めず�
     const longId = await seedPage(env.storage, env.projectId, longTitle, ['body'], env.clock.t);
     const renamedId = await seedPage(env.storage, env.projectId, 'Renamed later', ['body'], env.clock.t + 1);
     await seedPage(env.storage, env.projectId, 'Short', ['body'], env.clock.t + 2);
+    // 一覧はタイトル順なので、飛ばしたページの後に来るページも同期することを確かめる。
+    await seedPage(env.storage, env.projectId, '漢字のページ', ['body'], env.clock.t + 3);
 
     const first = await runSync(['pull', '--dir', env.dir], { fetchFn: env.fetchFn });
     assert.equal(first.exitCode, 1, first.output);
     assert.match(first.output, new RegExp(`^skipped \\(filename too long\\): ${longTitle}\\.txt$`, 'm'));
+    assert.ok(first.output.indexOf('filename too long') < first.output.indexOf('漢字のページ.txt'), first.output);
+    assert.equal(readFileSync(join(env.dir, '漢字のページ.txt'), 'utf8'), '漢字のページ\nbody\n');
     assert.equal(readFileSync(join(env.dir, 'Short.txt'), 'utf8'), 'Short\nbody\n');
     assert.equal(readFileSync(join(env.dir, 'Renamed later.txt'), 'utf8'), 'Renamed later\nbody\n');
     assert.equal(Object.hasOwn(loadState(env.dir).pages, longId), false);
@@ -1161,5 +1165,35 @@ void test('pull: ファイル名が長すぎるページは、pull を止めず�
     assert.equal(readFileSync(join(env.dir, 'Renamed later.txt'), 'utf8'), 'Renamed later\nbody\n');
     assert.deepEqual(loadState(env.dir).pages[renamedId], before);
     assert.ok(!existsSync(join(env.dir, '.knot', 'pending-pull-rename.json')));
+  } finally { env.close(); }
+});
+
+// 修正前の CLI は、長いタイトルへの rename で中断記録を書いた後に例外で止まり、記録を残していた。その記録から
+// 回復するときも、pull 全体を止めずに記録を捨て、旧ファイルと state を残す（#124）。
+void test('pull: 長すぎるファイル名への rename の中断記録が残っていても、pull を止めない', async () => {
+  const env = await makeEnv({ listen: false });
+  try {
+    const pageId = await seedPage(env.storage, env.projectId, 'Before', ['body'], env.clock.t);
+    await runSync(['pull', '--dir', env.dir], { fetchFn: env.fetchFn });
+    const page = await env.storage.getPageById(pageId);
+    const longTitle = 'あ'.repeat(100);
+    env.clock.t += 10;
+    const renamed = await env.storage.renamePage({
+      projectId: env.projectId, pageId, baseVersion: page!.version, newTitle: longTitle,
+      rewriteLinks: false, actorId: 'u', now: env.clock.t,
+    });
+    assert.equal(renamed.kind, 'applied');
+    const from = loadState(env.dir).pages[pageId]!;
+    savePendingPullRename(env.dir, {
+      pageId, from,
+      to: { title: longTitle, filename: `${longTitle}.txt`, version: from.version + 1, contentHash: from.contentHash },
+    });
+
+    const result = await runSync(['pull', '--dir', env.dir], { fetchFn: env.fetchFn });
+    assert.equal(result.exitCode, 1, result.output);
+    assert.match(result.output, new RegExp(`^skipped \\(filename too long\\): ${longTitle}\\.txt$`, 'm'));
+    assert.ok(!existsSync(join(env.dir, '.knot', 'pending-pull-rename.json')));
+    assert.equal(readFileSync(join(env.dir, 'Before.txt'), 'utf8'), 'Before\nbody\n');
+    assert.deepEqual(loadState(env.dir).pages[pageId], from);
   } finally { env.close(); }
 });
