@@ -26,9 +26,11 @@ type Env = {
   dir: string;
   close(): void;
   clock: { t: number };
+  // listen: false のときだけ使う。ポートを開かずに app へ要求を渡す。
+  fetchFn: typeof fetch | undefined;
 };
 
-async function makeEnv(): Promise<Env> {
+async function makeEnv(options: { listen?: boolean } = {}): Promise<Env> {
   const clock = { t: 1_700_000_000 };
   const storage: Storage = new SqliteStorage(openDatabase(':memory:'));
   const config = { ...defaultConfig('/nonexistent'), secureCookie: false };
@@ -45,15 +47,26 @@ async function makeEnv(): Promise<Env> {
   );
   const { token, tokenHash } = generateApiToken();
   await storage.createApiToken({ id: ulid(clock.t * 1000), accountId, label: 'sync', tokenHash, created: clock.t });
+  const dir = mkdtempSync(join(tmpdir(), 'knot-sync-int-'));
+  if (options.listen === false) {
+    // URL は使われない（要求は fetchFn で app に直接渡す）。
+    const baseUrl = 'http://127.0.0.1:3000';
+    await runSync(['init', dir, '--url', baseUrl, '--project', 'notes']);
+    writeFileSync(join(dir, '.knot', 'token'), token);
+    return {
+      storage, baseUrl, projectId: project.id, dir, clock,
+      fetchFn: async (input, init) => app.fetch(new Request(input, init)),
+      close: () => { rmSync(dir, { recursive: true }); },
+    };
+  }
   const listener = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 });
   await new Promise<void>((resolve) => listener.on('listening', () => resolve()));
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const { port } = listener.address() as AddressInfo;
-  const dir = mkdtempSync(join(tmpdir(), 'knot-sync-int-'));
   await runSync(['init', dir, '--url', `http://127.0.0.1:${port}`, '--project', 'notes']);
   writeFileSync(join(dir, '.knot', 'token'), token);
   return {
-    storage, baseUrl: `http://127.0.0.1:${port}`, projectId: project.id, dir, clock,
+    storage, baseUrl: `http://127.0.0.1:${port}`, projectId: project.id, dir, clock, fetchFn: undefined,
     close: () => { listener.close(); rmSync(dir, { recursive: true }); },
   };
 }
@@ -988,14 +1001,15 @@ void test('status --remote: リモート側の new / changed / deleted を表示
 
 // Cosense の import は外部のページ ID を文字列のまま受け入れるので、Object.prototype の名前と同じ ID も sync に届く（#122）。
 void test('pull: Object.prototype の名前と同じページ ID も、別々のページとして追跡する', async () => {
-  const env = await makeEnv();
+  const env = await makeEnv({ listen: false });
+  const deps = { fetchFn: env.fetchFn };
   try {
     const ids = ['__proto__', 'constructor', 'toString', '0123456789abcdef01234567'];
     await importCosense(env.storage, {
       pages: ids.map((id, index) => ({ id, title: `Page ${index}`, lines: [`Page ${index}`, `body of ${id}`] })),
     }, { projectName: 'notes', now: env.clock.t });
 
-    const first = await runSync(['pull', '--dir', env.dir]);
+    const first = await runSync(['pull', '--dir', env.dir], deps);
     assert.equal(first.exitCode, 0, first.output);
     for (const [index, id] of ids.entries()) {
       assert.equal(readFileSync(join(env.dir, `Page ${index}.txt`), 'utf8'), `Page ${index}\nbody of ${id}\n`);
@@ -1008,9 +1022,9 @@ void test('pull: Object.prototype の名前と同じページ ID も、別々の
     }
 
     // 2 回目は何も変えず、status も差分なし。
-    const second = await runSync(['pull', '--dir', env.dir]);
+    const second = await runSync(['pull', '--dir', env.dir], deps);
     assert.equal(second.exitCode, 0, second.output);
     assert.deepEqual(loadState(env.dir), state);
-    assert.equal((await runSync(['status', '--dir', env.dir, '--remote'])).output, 'clean');
+    assert.equal((await runSync(['status', '--dir', env.dir, '--remote'], deps)).output, 'clean');
   } finally { env.close(); }
 });
