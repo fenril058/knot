@@ -1197,3 +1197,80 @@ void test('pull: 長すぎるファイル名への rename の中断記録が残�
     assert.deepEqual(loadState(env.dir).pages[pageId], from);
   } finally { env.close(); }
 });
+
+// pull は計画の後にページの詳細を取りに行くので、その応答を待つ間にローカルのファイルが編集されうる。書く直前に
+// 計画の前提（state のとおり、または無い）を確かめ、違えば上書きも削除もしない（#121）。
+function onPageDetailFetch(env: Env, hook: () => void): typeof fetch {
+  return async (input, init) => {
+    const href = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (new URL(href).pathname.startsWith('/api/pages/notes/')) hook();
+    return env.fetchFn!(input, init);
+  };
+}
+
+void test('pull: 詳細を待つ間にローカルで編集したファイルを、リモートの更新で上書きしない', async () => {
+  const env = await makeEnv({ listen: false });
+  try {
+    const pageId = await seedPage(env.storage, env.projectId, 'Alpha', ['v1'], env.clock.t);
+    await runSync(['pull', '--dir', env.dir], { fetchFn: env.fetchFn });
+    const page = await env.storage.getPageById(pageId);
+    env.clock.t += 10;
+    await env.storage.commit({
+      projectId: env.projectId, pageId, commitId: ulid(env.clock.t * 1000), baseVersion: page!.version,
+      ops: [{ type: 'update', id: page!.lines[1]!.id, text: 'remote v2' }], actorId: 'u', now: env.clock.t,
+    });
+    const before = loadState(env.dir).pages[pageId];
+
+    const result = await runSync(['pull', '--dir', env.dir], {
+      fetchFn: onPageDetailFetch(env, () => writeFileSync(join(env.dir, 'Alpha.txt'), 'Alpha\nlocal edit\n')),
+    });
+    assert.equal(result.exitCode, 1, result.output);
+    assert.match(result.output, /^skipped \(local changed during pull\): Alpha\.txt$/m);
+    assert.equal(readFileSync(join(env.dir, 'Alpha.txt'), 'utf8'), 'Alpha\nlocal edit\n');
+    assert.deepEqual(loadState(env.dir).pages[pageId], before);
+  } finally { env.close(); }
+});
+
+void test('pull: 詳細を待つ間にローカルで編集したファイルを、リモートの rename で消さない', async () => {
+  const env = await makeEnv({ listen: false });
+  try {
+    const pageId = await seedPage(env.storage, env.projectId, 'Alpha', ['v1'], env.clock.t);
+    await runSync(['pull', '--dir', env.dir], { fetchFn: env.fetchFn });
+    const page = await env.storage.getPageById(pageId);
+    env.clock.t += 10;
+    const renamed = await env.storage.renamePage({
+      projectId: env.projectId, pageId, baseVersion: page!.version, newTitle: 'Beta',
+      rewriteLinks: false, actorId: 'u', now: env.clock.t,
+    });
+    assert.equal(renamed.kind, 'applied');
+    const before = loadState(env.dir).pages[pageId];
+
+    const result = await runSync(['pull', '--dir', env.dir], {
+      fetchFn: onPageDetailFetch(env, () => writeFileSync(join(env.dir, 'Alpha.txt'), 'Alpha\nlocal edit\n')),
+    });
+    assert.equal(result.exitCode, 1, result.output);
+    assert.match(result.output, /^skipped \(local changed during pull\): Alpha\.txt$/m);
+    assert.equal(readFileSync(join(env.dir, 'Alpha.txt'), 'utf8'), 'Alpha\nlocal edit\n');
+    assert.ok(!existsSync(join(env.dir, 'Beta.txt')));
+    assert.deepEqual(loadState(env.dir).pages[pageId], before);
+    assert.ok(!existsSync(join(env.dir, '.knot', 'pending-pull-rename.json')));
+  } finally { env.close(); }
+});
+
+void test('pull: 計画の時に無かったファイルが詳細を待つ間に作られたら、復元で上書きしない', async () => {
+  const env = await makeEnv({ listen: false });
+  try {
+    const pageId = await seedPage(env.storage, env.projectId, 'Alpha', ['v1'], env.clock.t);
+    await runSync(['pull', '--dir', env.dir], { fetchFn: env.fetchFn });
+    rmSync(join(env.dir, 'Alpha.txt'));
+    const before = loadState(env.dir).pages[pageId];
+
+    const result = await runSync(['pull', '--dir', env.dir], {
+      fetchFn: onPageDetailFetch(env, () => writeFileSync(join(env.dir, 'Alpha.txt'), 'Alpha\nnew local file\n')),
+    });
+    assert.equal(result.exitCode, 1, result.output);
+    assert.match(result.output, /^skipped \(local changed during pull\): Alpha\.txt$/m);
+    assert.equal(readFileSync(join(env.dir, 'Alpha.txt'), 'utf8'), 'Alpha\nnew local file\n');
+    assert.deepEqual(loadState(env.dir).pages[pageId], before);
+  } finally { env.close(); }
+});
