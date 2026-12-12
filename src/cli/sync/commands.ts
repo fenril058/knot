@@ -536,7 +536,16 @@ async function confirmRemoteDeleted(ctx: PullContext, pageId: string): Promise<P
     if (is401(e)) return { kind: 'abort', message: e.message };
     return warn(`skipped (could not confirm remote deletion): ${st.filename}`);
   }
-  return exists ? warn(`kept (missing from the page list but exists on remote; pull again): ${st.filename}`) : null;
+  if (exists) return warn(`kept (missing from the page list but exists on remote; pull again): ${st.filename}`);
+  // 確かめる応答を待つ間にローカルで編集・作り直されていれば、消さずに残す。途中に symlink があるパスは
+  // 読まずに、削除の側の symlink の検査で拒否させる（同期ディレクトリの外を読まない）。
+  const path = join(ctx.dir, st.filename);
+  if (hasSymlinkWithin(ctx.dir, path)) return null;
+  const localHash = localContentHash(path);
+  if (localHash !== undefined && localHash !== st.contentHash) {
+    return warn(`kept (deleted on remote, locally modified): ${st.filename}`);
+  }
+  return null;
 }
 
 async function applyPullAction(ctx: PullContext, action: PullAction): Promise<PageOutcome> {

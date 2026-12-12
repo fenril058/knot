@@ -1037,6 +1037,14 @@ void test('pull: 一覧で見落としたページは、server にあればロ�
     const missedId = await seedPage(env.storage, env.projectId, 'Missed', ['body'], env.clock.t);
     const goneId = await seedPage(env.storage, env.projectId, 'Gone', ['body'], env.clock.t + 1);
     await runSync(['pull', '--dir', env.dir], { fetchFn: env.fetchFn });
+    // Missed は server で rename する。state のタイトルではもう見つからないので、pageId で確かめる必要がある。
+    const missed = await env.storage.getPageById(missedId);
+    env.clock.t += 10;
+    const renamed = await env.storage.renamePage({
+      projectId: env.projectId, pageId: missedId, baseVersion: missed!.version, newTitle: 'Missed renamed',
+      rewriteLinks: false, actorId: 'u', now: env.clock.t,
+    });
+    assert.equal(renamed.kind, 'applied');
     // Gone は本当に削除する。
     const gone = await env.storage.getPageById(goneId);
     env.clock.t += 10;
@@ -1063,5 +1071,29 @@ void test('pull: 一覧で見落としたページは、server にあればロ�
     assert.match(result.output, /^deleted: Gone\.txt$/m);
     assert.ok(!existsSync(join(env.dir, 'Gone.txt')));
     assert.equal(Object.hasOwn(loadState(env.dir).pages, goneId), false);
+  } finally { env.close(); }
+});
+
+void test('pull: server で削除されたことを確かめる間にローカルで編集されたファイルは消さない', async () => {
+  const env = await makeEnv({ listen: false });
+  try {
+    const goneId = await seedPage(env.storage, env.projectId, 'Gone', ['body'], env.clock.t);
+    await runSync(['pull', '--dir', env.dir], { fetchFn: env.fetchFn });
+    const gone = await env.storage.getPageById(goneId);
+    env.clock.t += 10;
+    await env.storage.deletePage({
+      projectId: env.projectId, pageId: goneId, baseVersion: gone!.version, actorId: 'u', now: env.clock.t,
+    });
+    // 削除を確かめる要求（pageId つきのページの読み込み）の応答を待つ間に、ローカルで編集する。
+    const editWhileConfirming: typeof fetch = async (input, init) => {
+      const href = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (new URL(href).searchParams.get('pageId') === goneId) writeFileSync(join(env.dir, 'Gone.txt'), 'Gone\nlocal edit\n');
+      return env.fetchFn!(input, init);
+    };
+
+    const result = await runSync(['pull', '--dir', env.dir], { fetchFn: editWhileConfirming });
+    assert.equal(result.exitCode, 1, result.output);
+    assert.match(result.output, /^kept \(deleted on remote, locally modified\): Gone\.txt$/m);
+    assert.equal(readFileSync(join(env.dir, 'Gone.txt'), 'utf8'), 'Gone\nlocal edit\n');
   } finally { env.close(); }
 });
