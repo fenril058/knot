@@ -13,6 +13,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
 } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createDatabaseFile, openDatabase } from '../storage/db.ts';
@@ -104,8 +105,13 @@ export async function runBackup(dataDir: string, outDir: string): Promise<string
     // 確かめる。元の実体が壊れていたり、写した後に元で直されたりすると、古い bytes が残る（#125）。
     const mismatched: string[] = [];
     for (const { id, size, sha256 } of attachments) {
-      const bytes = await readFile(join(tempDir, 'files', id));
-      if (bytes.length !== size || createHash('sha256').update(bytes).digest('hex') !== sha256) mismatched.push(id);
+      // 大きさを先に比べ、記録より大きいファイルを丸ごと読まない。
+      const path = join(tempDir, 'files', id);
+      if (statSync(path).size !== size) {
+        mismatched.push(id);
+        continue;
+      }
+      if (createHash('sha256').update(await readFile(path)).digest('hex') !== sha256) mismatched.push(id);
     }
     if (mismatched.length > 0) {
       throw new CliError(`backup attachment files do not match the database: ${mismatched.join(', ')}`);

@@ -130,6 +130,22 @@ for (const [label, corrupted] of [
   });
 }
 
+void test('DB の size だけが実体と合わなくても、backup を失敗にする', async (t) => {
+  const root = tempRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { dataDir, attachmentId } = await populatedData(root);
+  const db = openDatabase(join(dataDir, 'knot.db'));
+  try {
+    db.prepare('UPDATE attachments SET size = size + 1 WHERE id = ?').run(attachmentId);
+  } finally {
+    db.close();
+  }
+  const outDir = join(root, 'backup');
+
+  await assert.rejects(runBackup(dataDir, outDir), new RegExp(`attachment files do not match the database: ${attachmentId}`));
+  assert.equal(existsSync(outDir), false);
+});
+
 void test('既存 outDir と同一・相互包含パスを拒否する', async (t) => {
   const root = tempRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
