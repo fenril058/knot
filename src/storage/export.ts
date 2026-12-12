@@ -12,10 +12,13 @@ export async function exportCosense(
   const project = await storage.getProject(projectName);
   if (!project) throw new StorageError(`unknown project: ${projectName}`);
 
+  // export 全体を 1 時点の snapshot には固定しない。各ページは、それを読んだ時点の完全なページとして入る。
+  // 一覧を読んだ後に削除されたページは、行の無いページとして書かずに外す。行の無いページは、knot 自身の
+  // parseExportFile が拒否するので、成功した export を import し直せなくなる（#129）。
   const pages: CosensePage[] = [];
   for (const meta of await storage.listPages(project.id)) {
     const page = await storage.getPageById(meta.id);
-    if (!page) continue;
+    if (!page || page.deleted) continue;
     const lines: CosenseLine[] =
       format === 'import'
         ? page.lines.map((l) => l.text)
