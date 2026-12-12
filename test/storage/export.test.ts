@@ -95,6 +95,40 @@ void test('削除済みページはエクスポートに含まれない', async 
   await storage.close();
 });
 
+// 一覧を読んだ後、そのページを読む前に削除されたページは、行の無いページとして書かず、含めない（#129）。
+// 含めると、knot 自身の parseExportFile が拒否し、成功した export を import し直せない。
+for (const format of ['full', 'import'] as const) {
+  void test(`${format}: 一覧の後に削除されたページは含めず、export を import し直せる`, async () => {
+    const { storage } = makeStorage();
+    await importCosense(storage, loadFixture(), { projectName: 'sandbox', now: 1760000000 });
+    const project = await storage.getProject('sandbox');
+    assert.ok(project);
+    const doomed = await storage.getPageByTitle(project.id, 'cosense_互換');
+    assert.ok(doomed);
+    // 一覧を返した直後に、そのページを削除する。SqliteStorage は private field を使うので、ほかのメソッドは元の
+    // object に束ねる。
+    const racing = new Proxy(storage, {
+      get(target, property) {
+        if (property !== 'listPages') {
+          const value: unknown = Reflect.get(target, property, target);
+          return typeof value === 'function' ? value.bind(target) : value;
+        }
+        return async (projectId: string) => {
+          const listed = await target.listPages(projectId);
+          await target.deletePage({ projectId, pageId: doomed.id, baseVersion: doomed.version, actorId: 'u1', now: 1760000500 });
+          return listed;
+        };
+      },
+    });
+    const out = await exportCosense(racing, 'sandbox', format, 1760001000);
+    assert.equal((await storage.getPageById(doomed.id))?.deleted, true);
+    assert.equal(out.pages.find((p) => p.id === doomed.id || p.title === 'Cosense 互換'), undefined);
+    assert.equal(out.pages.length, 2);
+    assert.doesNotThrow(() => parseExportFile(JSON.parse(JSON.stringify(out))));
+    await storage.close();
+  });
+}
+
 void test('存在しないプロジェクトのエクスポートは拒否する', async () => {
   const { storage } = makeStorage();
   await assert.rejects(exportCosense(storage, 'nope', 'full', 1), /unknown project/);

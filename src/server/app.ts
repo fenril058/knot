@@ -22,7 +22,13 @@ import { loginPage } from './views/login.ts';
 export type AppDeps = { storage: Storage; config: ServerConfig; now?: () => number; fetchFn?: typeof fetch };
 
 const SESSION_COOKIE = 'connect.sid';
-const REFRESH_MARGIN_SECONDS = 24 * 60 * 60;
+// session は、発行か前回の延長からこの秒数がたったアクセスで延長する（スライディング）。時計は秒単位なので、
+// ちょうどたったときも延長する。そうしないと 2 秒の有効期間で延長されない。
+// 毎回の要求で書き込まないように間を空けるが、有効期間の半分を超えないようにする。1 日で固定すると、
+// 有効期間が 1 日以下のときに期限の前に一度も延長されなくなる（#127）。
+function refreshIntervalSeconds(ttlSeconds: number): number {
+  return Math.min(24 * 60 * 60, ttlSeconds / 2);
+}
 const PUBLIC_PATHS = new Set(['/login']);
 
 export type RequestClass = 'public' | 'api' | 'html';
@@ -72,7 +78,7 @@ export function createApp(deps: AppDeps): Hono<ApiEnv> {
       const nextPath = `${requestUrl.pathname}${requestUrl.search}`;
       return { kind: 'response', response: c.redirect(`/login?next=${encodeURIComponent(nextPath)}`, 302) };
     }
-    if (session.expires - now() < config.sessionTtlSeconds - REFRESH_MARGIN_SECONDS) {
+    if (session.expires - now() <= config.sessionTtlSeconds - refreshIntervalSeconds(config.sessionTtlSeconds)) {
       await storage.refreshSession(session.id, now() + config.sessionTtlSeconds);
       setSessionCookie(c, session.id);
     }
