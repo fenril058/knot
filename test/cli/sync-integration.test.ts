@@ -1274,3 +1274,96 @@ void test('pull: 計画の時に無かったファイルが詳細を待つ間に
     assert.deepEqual(loadState(env.dir).pages[pageId], before);
   } finally { env.close(); }
 });
+
+// 書く直前の確かめ（#121）の後も、rename の新しいファイルを書く間に旧ファイルは編集されうる。旧ファイルは、消す直前に
+// state のままかを確かめ、違えば消さずに残して知らせる。新しいファイルは書き終えているので、state はそちらへ進める（#428）。
+async function renameOnRemote(env: Env, pageId: string, newTitle: string): Promise<number> {
+  const page = await env.storage.getPageById(pageId);
+  env.clock.t += 10;
+  const renamed = await env.storage.renamePage({
+    projectId: env.projectId, pageId, baseVersion: page!.version, newTitle,
+    rewriteLinks: false, actorId: 'u', now: env.clock.t,
+  });
+  assert.equal(renamed.kind, 'applied');
+  return (await env.storage.getPageById(pageId))!.version;
+}
+
+void test('pull: rename の新しいファイルを書く間に編集した旧ファイルを、消さずに残す', async () => {
+  const env = await makeEnv({ listen: false });
+  try {
+    const pageId = await seedPage(env.storage, env.projectId, 'Alpha', ['v1'], env.clock.t);
+    await runSync(['pull', '--dir', env.dir], { fetchFn: env.fetchFn });
+    const version = await renameOnRemote(env, pageId, 'Beta');
+
+    const result = await runSync(['pull', '--dir', env.dir], {
+      fetchFn: env.fetchFn,
+      writePullRenameContents(fd, contents) {
+        writeFileSync(join(env.dir, 'Alpha.txt'), 'Alpha\nlocal edit\n');
+        writeFileSync(fd, contents);
+      },
+    });
+    assert.equal(readFileSync(join(env.dir, 'Alpha.txt'), 'utf8'), 'Alpha\nlocal edit\n');
+    assert.equal(result.exitCode, 1, result.output);
+    assert.match(result.output, /^kept \(renamed on remote to Beta\.txt, locally modified\): Alpha\.txt$/m);
+    assert.equal(readFileSync(join(env.dir, 'Beta.txt'), 'utf8'), 'Beta\nv1\n');
+    assert.deepEqual(loadState(env.dir).pages[pageId], {
+      title: 'Beta', filename: 'Beta.txt', version, contentHash: contentHash('Beta\nv1'),
+    });
+    assert.ok(!existsSync(join(env.dir, '.knot', 'pending-pull-rename.json')));
+  } finally { env.close(); }
+});
+
+// root は読めない権限のファイルも読めるので、読めない状態を作れない。
+void test('pull: rename の新しいファイルを書く間に旧ファイルを読めなくなったら、消さずに残す', {
+  skip: process.platform === 'win32' || process.getuid?.() === 0,
+}, async () => {
+  const env = await makeEnv({ listen: false });
+  const alphaPath = join(env.dir, 'Alpha.txt');
+  try {
+    const pageId = await seedPage(env.storage, env.projectId, 'Alpha', ['v1'], env.clock.t);
+    await runSync(['pull', '--dir', env.dir], { fetchFn: env.fetchFn });
+    const version = await renameOnRemote(env, pageId, 'Beta');
+
+    const result = await runSync(['pull', '--dir', env.dir], {
+      fetchFn: env.fetchFn,
+      writePullRenameContents(fd, contents) {
+        chmodSync(alphaPath, 0o000);
+        writeFileSync(fd, contents);
+      },
+    });
+    assert.ok(existsSync(alphaPath));
+    assert.equal(result.exitCode, 1, result.output);
+    assert.match(
+      result.output,
+      /^kept \(renamed on remote to Beta\.txt, could not read local file\): Alpha\.txt$/m,
+    );
+    assert.deepEqual(loadState(env.dir).pages[pageId], {
+      title: 'Beta', filename: 'Beta.txt', version, contentHash: contentHash('Beta\nv1'),
+    });
+  } finally {
+    if (existsSync(alphaPath)) chmodSync(alphaPath, 0o644);
+    env.close();
+  }
+});
+
+void test('pull: rename の中断回復でも、編集された旧ファイルを残して知らせる', async () => {
+  const env = await makeEnv({ listen: false });
+  try {
+    const pageId = await seedPage(env.storage, env.projectId, 'Alpha', ['v1'], env.clock.t);
+    await runSync(['pull', '--dir', env.dir], { fetchFn: env.fetchFn });
+    const from = loadState(env.dir).pages[pageId]!;
+    const version = await renameOnRemote(env, pageId, 'Beta');
+    const to = { title: 'Beta', filename: 'Beta.txt', version, contentHash: contentHash('Beta\nv1') };
+    // 中断記録の保存と新しいファイルの書き込みの後、旧ファイルを消す前に止まり、その後で旧ファイルが編集された状態。
+    savePendingPullRename(env.dir, { pageId, from, to });
+    writeFileSync(join(env.dir, 'Beta.txt'), 'Beta\nv1\n');
+    writeFileSync(join(env.dir, 'Alpha.txt'), 'Alpha\nlocal edit\n');
+
+    const result = await runSync(['pull', '--dir', env.dir], { fetchFn: env.fetchFn });
+    assert.equal(readFileSync(join(env.dir, 'Alpha.txt'), 'utf8'), 'Alpha\nlocal edit\n');
+    assert.equal(result.exitCode, 1, result.output);
+    assert.match(result.output, /^kept \(renamed on remote to Beta\.txt, locally modified\): Alpha\.txt$/m);
+    assert.deepEqual(loadState(env.dir).pages[pageId], to);
+    assert.ok(!existsSync(join(env.dir, '.knot', 'pending-pull-rename.json')));
+  } finally { env.close(); }
+});
