@@ -410,6 +410,7 @@ function recoverPendingPullRename(dir: string, state: SyncState): PullRenameReco
     return undefined;
   }
 
+  let kept: PageOutcome | undefined;
   if (currentIsFrom && pending.from.filename !== pending.to.filename) {
     const fromPath = join(dir, pending.from.filename);
     if (hasSymlinkWithin(dir, fromPath)) {
@@ -418,8 +419,8 @@ function recoverPendingPullRename(dir: string, state: SyncState): PullRenameReco
         skipPageId: pending.pageId,
       };
     }
-    if (localContentHash(fromPath) === pending.from.contentHash
-      && !removeAfterSymlinkPrecheck(dir, fromPath)) {
+    kept = keepChangedRenameSource(dir, pending.from, pending.to.filename);
+    if (kept === undefined && !removeAfterSymlinkPrecheck(dir, fromPath)) {
       return {
         outcome: warn(`skipped (refusing to delete through symlink): ${pending.from.filename}`),
         skipPageId: pending.pageId,
@@ -429,7 +430,7 @@ function recoverPendingPullRename(dir: string, state: SyncState): PullRenameReco
   state.pages[pending.pageId] = pending.to;
   saveState(dir, state);
   clearPendingPullRename(dir);
-  return { outcome: ok(`reconciled: ${pending.to.filename}`) };
+  return { outcome: kept ?? ok(`reconciled: ${pending.to.filename}`) };
 }
 
 function pullDeleteLocal(ctx: PullContext, pageId: string): PageOutcome {
@@ -479,6 +480,19 @@ function checkLocalUnchanged(dir: string, st: PageState): 'unchanged' | 'changed
   return hash === undefined || hash === st.contentHash ? 'unchanged' : 'changed';
 }
 
+// rename の旧ファイルは、state のまま（または無い）ときだけ消す。編集されていたり読めなかったりすれば、消さずに残した
+// ことを知らせる結果を返す。確かめてから消すまでの間の編集までは防げない（#428）。
+function keepChangedRenameSource(dir: string, from: PageState, toFilename: string): PageOutcome | undefined {
+  const local = checkLocalUnchanged(dir, from);
+  if (local === 'changed') {
+    return warn(`kept (renamed on remote to ${toFilename}, locally modified): ${from.filename}`);
+  }
+  if (local === 'unreadable') {
+    return warn(`kept (renamed on remote to ${toFilename}, could not read local file): ${from.filename}`);
+  }
+  return undefined;
+}
+
 function pullWrite(ctx: PullContext, pageId: string, detail: RemotePage): PageOutcome {
   // リネームなら新ファイルを書いてから旧ファイルを消す（write 失敗時に両方失わない）
   const prev = ctx.state.pages[pageId];
@@ -526,14 +540,17 @@ function pullWrite(ctx: PullContext, pageId: string, detail: RemotePage): PageOu
     if (pending !== undefined) clearPendingPullRename(ctx.dir);
     return warn(`skipped (refusing to write through symlink): ${filename}`);
   }
-  if (renameFrom !== undefined
+  // 新しいファイルを書く間にも旧ファイルは編集されうるので、消す直前にもう一度確かめる。残した場合も、新しいファイルは
+  // 書き終えているので、中断回復と同じく state をそちらへ進める。
+  const kept = renameFrom === undefined ? undefined : keepChangedRenameSource(ctx.dir, renameFrom, filename);
+  if (renameFrom !== undefined && kept === undefined
     && !removeAfterSymlinkPrecheck(ctx.dir, join(ctx.dir, renameFrom.filename))) {
     return warn(`skipped (refusing to delete through symlink): ${renameFrom.filename}`);
   }
   ctx.state.pages[pageId] = next;
   saveState(ctx.dir, ctx.state);
   if (pending !== undefined) clearPendingPullRename(ctx.dir);
-  return ok(`pulled: ${filename}`);
+  return kept ?? ok(`pulled: ${filename}`);
 }
 
 // write / conflict は詳細を取得し、id の一致を必ず検証する
