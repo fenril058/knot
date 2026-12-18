@@ -207,8 +207,12 @@ export async function commitPageGuarded(
   input: CommitInput,
 ): Promise<CommitResult> {
   for (let attempt = 0; attempt < MAX_GUARD_RETRIES; attempt += 1) {
-    const prior = await repository.getAppliedCommit(input.commitId);
+    // ページを先に読む。同じ commitId の要求が並行して先に適用されたとき、その結果がページに見えていれば、後から読む
+    // commit の記録にも見えるので、version 不一致ではなく元の適用結果を返せる（#430）。逆の順では、記録を読んだ後に
+    // 適用されると「記録は無く、version は進んでいる」と見える。どちらも D1 の primary に対する読み取りで、先の読み取りが
+    // 見た書き込みは後の読み取りにも見えることを前提にする（ADR 0015 で、応答を失った後に commitId を読み直すのも同じ前提）。
     const current = await repository.getPageById(input.pageId);
+    const prior = await repository.getAppliedCommit(input.commitId);
     const prepared = prepareCommit(input, prior, current);
     if (prepared.kind !== 'prepared') return prepared;
     const { mutation } = prepared;

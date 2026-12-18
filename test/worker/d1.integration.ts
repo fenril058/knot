@@ -734,6 +734,113 @@ void test('D1 commit returns the latest version conflict when a read overlaps an
   }
 });
 
+const COMMIT_RECORD_READ = 'SELECT version, ops_hash FROM commits WHERE id = ?';
+const PAGE_READ = 'AS lines_json FROM pages AS p WHERE p.id = ?';
+
+// Completes `action` once, after the first read whose SQL contains `marker` has returned its row and before the
+// caller sees it, so another request is applied between two reads of the same commit.
+function applyAfterFirstRead(db: D1Binding, marker: string, action: () => Promise<void>): D1Binding {
+  let intercepted = false;
+  return {
+    prepare(query) {
+      const statement = db.prepare(query);
+      if (!query.includes(marker)) return statement;
+      const wrap = (current: typeof statement): typeof statement => ({
+        bind(...values) {
+          return wrap(current.bind(...values));
+        },
+        async first<T>() {
+          const row = await current.first<T>();
+          if (!intercepted) {
+            intercepted = true;
+            await action();
+          }
+          return row;
+        },
+        all<T>() {
+          return current.all<T>();
+        },
+        run<T>() {
+          return current.run<T>();
+        },
+      });
+      return wrap(statement);
+    },
+    batch: (statements) => db.batch(statements),
+  };
+}
+
+async function seedRetryPage(storage: D1Storage): Promise<void> {
+  await storage.commit({
+    projectId: 'project-1', pageId: 'page-1', commitId: 'commit-initial', baseVersion: 0,
+    ops: [
+      { type: 'insert', id: 'line-title', after: '_head', text: 'Home' },
+      { type: 'insert', id: 'line-body', after: 'line-title', text: 'initial' },
+    ],
+    actorId: 'actor-1', now: 100,
+  });
+}
+
+// #430: a retry that overlaps the original request must get the original result, whichever of its reads the
+// original commit lands after.
+void test('D1 commit retry overlapping the original commit returns the original result', async () => {
+  for (const marker of [COMMIT_RECORD_READ, PAGE_READ]) {
+    const { server, db } = await testDatabase();
+    try {
+      const initial = await seedMutationProject(db);
+      await seedRetryPage(initial);
+      const input = {
+        projectId: 'project-1', pageId: 'page-1', commitId: 'commit-retried', baseVersion: 1,
+        ops: [{ type: 'update' as const, id: 'line-body', text: 'retried' }], actorId: 'actor-1', now: 200,
+      };
+      let original: unknown;
+      const retry = new D1Storage(applyAfterFirstRead(db, marker, async () => {
+        original = await initial.commit(input);
+      }));
+
+      assert.deepEqual(await retry.commit(input), { kind: 'applied', version: 2 }, `applied after: ${marker}`);
+      assert.deepEqual(original, { kind: 'applied', version: 2 });
+      const page = await initial.getPageById('page-1');
+      assert.equal(page?.version, 2);
+      assert.deepEqual(page?.lines.map((line) => line.text), ['Home', 'retried']);
+      assert.equal(await tableCount(db, 'commits', 'WHERE page_id = ?', 'page-1'), 2);
+    } finally {
+      await server.close();
+    }
+  }
+});
+
+void test('D1 rejects a commitId reused with different content while the original commit overlaps it', async () => {
+  for (const marker of [COMMIT_RECORD_READ, PAGE_READ]) {
+    const { server, db } = await testDatabase();
+    try {
+      const initial = await seedMutationProject(db);
+      await seedRetryPage(initial);
+      const input = {
+        projectId: 'project-1', pageId: 'page-1', commitId: 'commit-reused', baseVersion: 1,
+        ops: [{ type: 'update' as const, id: 'line-body', text: 'original' }], actorId: 'actor-1', now: 200,
+      };
+      let original: unknown;
+      const reuse = new D1Storage(applyAfterFirstRead(db, marker, async () => {
+        original = await initial.commit(input);
+      }));
+
+      await assert.rejects(
+        reuse.commit({ ...input, ops: [{ type: 'update', id: 'line-body', text: 'reused' }] }),
+        BadCommitError,
+        `applied after: ${marker}`,
+      );
+      assert.deepEqual(original, { kind: 'applied', version: 2 });
+      const page = await initial.getPageById('page-1');
+      assert.equal(page?.version, 2);
+      assert.deepEqual(page?.lines.map((line) => line.text), ['Home', 'original']);
+      assert.equal(await tableCount(db, 'commits', 'WHERE page_id = ?', 'page-1'), 2);
+    } finally {
+      await server.close();
+    }
+  }
+});
+
 void test('D1 stale delete preserves the latest page and current delete removes derived data atomically', async () => {
   const { server, db } = await testDatabase();
   try {
