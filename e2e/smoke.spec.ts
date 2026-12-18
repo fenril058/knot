@@ -492,6 +492,31 @@ test('400 で保存を拒否された後も追加入力して保存できる', a
   await expect(page.locator('.page-body')).toContainText('rejected text corrected');
 });
 
+test('保存を拒否された後に本文を戻すと、再読み込みで拒否された本文を復元しない', async ({ page }) => {
+  await loginRecoveryE2e(page);
+  const title = 'revert-after-rejection';
+  await createE2ePage(page, title, ['base']);
+  await page.route(`**/api/knot/pages/e2e/${title}/commits`, (route) => route.fulfill({
+    status: 400,
+    contentType: 'application/json',
+    body: JSON.stringify({ error: 'bad_commit', message: 'simulated rejection' }),
+  }));
+  await page.goto(`/e2e/${title}`);
+  await activateEditor(page);
+  await replaceEditorLine(page, 1, 'rejected');
+  await expect(page.locator('#save-status')).toHaveText('エラー: simulated rejection');
+
+  await replaceEditorLine(page, 1, 'base');
+  await expect(page.locator('#save-status')).toHaveText('保存済み');
+  const records = await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('knot:pending:')));
+  expect(records).toEqual([]);
+
+  await page.reload();
+  await activateEditor(page);
+  await expect(page.locator('#editor-root .cm-line')).toHaveText([title, 'base']);
+  await expect(page.locator('#save-status')).toHaveText('保存済み');
+});
+
 test('randomUUID が使えなくても編集を開始できる', async ({ page }) => {
   await loginRecoveryE2e(page);
   await page.addInitScript(() => {

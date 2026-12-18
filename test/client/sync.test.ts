@@ -5,12 +5,14 @@ import { applyOps } from '../../src/core/apply.ts';
 import { type Line } from '../../src/core/ops.ts';
 import { mapSelectionByLineId } from '../../src/client/editor/documentChanges.ts';
 import {
+  type EditorRecord,
   lineMeta,
   parseEditorRecord,
   serializeEditorRecord,
   SyncEngine,
   type SyncEffect,
 } from '../../src/client/editor/sync.ts';
+import { lcg } from '../helpers/rand.ts';
 
 const line = (id: string, text: string, version = 1, userId = 'other'): Line => ({
   id,
@@ -617,6 +619,82 @@ void test('ackBad は拒否されたコミットを再送せず、次の編集�
   assert.notEqual(retried?.commit.commitId, rejected?.commit.commitId);
   assert.deepEqual(retried?.commit.ops, [{ type: 'update', id: 'body', text: 'corrected' }]);
   assert.equal(sync.status, 'saving');
+});
+
+void test('ackBad の後に本文を確認済みの内容へ戻すと、saved にして回復記録を消す', () => {
+  const sync = engine([line('title', 'Home'), line('body', 'initial')]);
+  sync.bufferChanged(['Home', 'rejected']);
+  sync.flush();
+  assert.equal(effect(sync.ackBad(), 'persist')?.record?.kind, 'unsaved-draft');
+
+  sync.bufferChanged(['Home', 'initial']);
+
+  assert.deepEqual(sync.flush(), [{ type: 'persist', record: null }]);
+  assert.equal(sync.status, 'saved');
+  // 消した後は、差分の無い flush のたびに消し直さない。
+  assert.deepEqual(sync.flush(), []);
+});
+
+void test('unsaved-draft から復元した後に本文を確認済みの内容へ戻すと、回復記録を消す', () => {
+  const confirmed = { version: 1, lines: [line('title', 'Home'), line('body', 'initial')] };
+  const sync = new SyncEngine({
+    snapshot: confirmed,
+    title: 'Home',
+    userId: 'self',
+    isNew: false,
+    unsavedDraft: { kind: 'unsaved-draft', confirmed, title: 'Home', texts: ['Home', 'rejected'] },
+    makeId: idGenerator(),
+    now: () => 100,
+  });
+  assert.equal(sync.status, 'error');
+
+  sync.bufferChanged(['Home', 'initial']);
+
+  assert.deepEqual(sync.flush(), [{ type: 'persist', record: null }]);
+  assert.equal(sync.status, 'saved');
+});
+
+// 編集、flush、送信への応答（成功・通信の失敗・拒否）を擬似乱数で並べ、どの操作の後でも「saved なら、この編集画面の
+// 回復記録は無い」が成り立つかを確かめる（#429）。persist effect は 1 つの保存域へ反映し、応答は送信が出ているときだけ
+// 返す。version 不一致の応答（ackConflict）とリベース、競合は含めていない。
+void test('プロパティ: saved のときは回復記録が残っていない', () => {
+  const rnd = lcg(429);
+  const variants = [['Title', 'body'], ['Title', 'edited'], ['Title', 'body', 'added']];
+  for (let round = 0; round < 100; round++) {
+    const sync = engine([line('title', 'Title'), line('body', 'body')]);
+    let stored: EditorRecord | null = null;
+    let sending = false;
+    let version = 1;
+    const steps: string[] = [];
+    const run = (name: string, effects: SyncEffect[]) => {
+      steps.push(name);
+      for (const candidate of effects) {
+        if (candidate.type === 'persist') stored = candidate.record;
+        if (candidate.type === 'send') sending = true;
+      }
+    };
+    for (let step = 0; step < 20; step++) {
+      const action = Math.floor(rnd() * 3);
+      if (action === 0) {
+        const index = Math.floor(rnd() * variants.length);
+        run(`edit ${index}`, sync.bufferChanged(variants[index]!));
+      } else if (action === 1 || !sending) {
+        run('flush', sync.flush());
+      } else {
+        sending = false;
+        const response = Math.floor(rnd() * 3);
+        if (response === 0) {
+          version += 1;
+          run('ackSuccess', sync.ackSuccess(version));
+        } else if (response === 1) {
+          run('ackFailure', sync.ackFailure());
+        } else {
+          run('ackBad', sync.ackBad());
+        }
+      }
+      if (sync.status === 'saved') assert.equal(stored, null, `round ${round}: ${steps.join(' → ')}`);
+    }
+  }
 });
 
 void test('flush は PendingRecord を永続化し、JSON 往復と不正入力を扱う', () => {
