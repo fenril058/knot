@@ -79,6 +79,9 @@ export class SyncEngine {
   #hasBufferChanged = false;
   #retryPending = false;
   #blockedDraft = false;
+  // この編集画面の回復記録に unsaved-draft を書いた（または unsaved-draft から復元した）か。次のコミットの
+  // PendingRecord で上書きするまで残るので、本文を確認済みの内容へ戻して saved にするときは消す（#429）。
+  #unsavedDraftStored = false;
   #recordDirty = false;
   #status: SyncStatus = 'saved';
   #currentTitle: string;
@@ -148,6 +151,7 @@ export class SyncEngine {
       this.#buffer = [...init.unsavedDraft.texts];
       this.#hasBufferChanged = true;
       this.#blockedDraft = true;
+      this.#unsavedDraftStored = true;
       this.#status = 'error';
     }
   }
@@ -212,7 +216,9 @@ export class SyncEngine {
     const ops = diffLines(this.#confirmed.lines, this.#buffer, this.#makeId);
     if (ops.length === 0) {
       this.#status = 'saved';
-      return [];
+      if (!this.#unsavedDraftStored) return [];
+      this.#unsavedDraftStored = false;
+      return [{ type: 'persist', record: null }];
     }
     return this.#startCommit(ops);
   }
@@ -346,6 +352,7 @@ export class SyncEngine {
       ];
     }
     this.#blockedDraft = true;
+    this.#unsavedDraftStored = true;
     this.#status = 'error';
     return [
       { type: 'replace-document', texts: [...this.#buffer] },
@@ -379,6 +386,7 @@ export class SyncEngine {
       ),
     };
     this.#status = 'saving';
+    this.#unsavedDraftStored = false;
     return [this.#sendEffect(record), { type: 'persist', record }];
   }
 
