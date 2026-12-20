@@ -43,6 +43,7 @@ const SAVE_DELAY_MS = 500;
 const KEEPALIVE_BODY_LIMIT = 64 * 1024;
 const STORAGE_WARNING = 'ブラウザに未保存内容を保存できません';
 const RECOVERY_WARNING = '再読み込み後に未保存内容を自動復元できません';
+const RESERVED_TITLE_MESSAGE = '「new」はタイトルに使えません';
 
 const root = document.querySelector<HTMLElement>('#editor-root');
 const statusElement = document.querySelector<HTMLElement>('#save-status');
@@ -82,6 +83,9 @@ const title = data.title;
 const userName = data.userName;
 const cspNonce = data.cspNonce;
 const lastSeenVersion = Number(data.lastSeenVersion ?? 0);
+// 新規ページの画面（/:project/new、#436）。タイトルがまだ無いので、ページを読みに行かず、読み込むとタイトル行で
+// 編集を始める。
+const newPage = data.newPage === 'true';
 
 function stringArrayData(value: string | undefined, name: string): string[] {
   if (value === undefined) throw new Error(`${name} is missing`);
@@ -295,8 +299,15 @@ function renderStatus(): void {
     conflict: '競合を解消してください',
     error: 'エラー',
   } as const;
+  // タイトル行のために保存を止めている間は、未保存とだけ出さずに理由を出す（#436）。新規ページの画面を開いた
+  // ばかりのとき（何も書いていない）も、まだページが無いので保存済みとは出さない。
+  const blocking = engine.status === 'dirty' || engine.status === 'saved' ? engine.blockingTitle : undefined;
+  const blockingLabels = {
+    empty: 'タイトルを書くと保存します',
+    reserved: RESERVED_TITLE_MESSAGE,
+  } as const;
   saveStatus.hidden = false;
-  const message = statusMessage ?? labels[engine.status];
+  const message = statusMessage ?? (blocking === undefined ? labels[engine.status] : blockingLabels[blocking]);
   saveStatus.textContent = storageWarning === undefined ? message : `${message}（${storageWarning}）`;
   saveStatus.dataset.status = engine.status;
 }
@@ -494,7 +505,9 @@ async function executeEffects(effects: readonly SyncEffect[], keepalive = false)
       await executeEffects(engine.ackBad(), keepalive);
       statusMessage = result.message === 'first line must match the URL title'
         ? 'タイトル行が URL と一致しません'
-        : `エラー: ${result.message}`;
+        : result.message.startsWith('reserved title')
+          ? RESERVED_TITLE_MESSAGE
+          : `エラー: ${result.message}`;
       renderStatus();
       return;
     }
@@ -740,7 +753,7 @@ async function start(initialTarget?: InitialEditTarget): Promise<void> {
   initializeStorage();
   const pending = readInitialPending() ?? (hadEditorReference ? null : await chooseAvailableRecord());
   const recovery = pending === null ? null : await restorePending(pending);
-  const page = recovery === null
+  const page = recovery === null && !newPage
     ? await fetchPage(project, title, initialPageId)
     : null;
 
@@ -928,6 +941,10 @@ async function settleEdits(signal: AbortSignal): Promise<SettledPage> {
     await executeEffects(engine.flush());
     renderStatus();
     if (engine.status === 'saved') return { version: engine.confirmedVersion, title: engine.currentTitle };
+    // タイトル行のために止めている保存は、待っても進まない。
+    if (engine.status === 'dirty' && engine.blockingTitle !== undefined) {
+      throw new Error('タイトル行のために保存できていない編集があります。タイトル行を直してから、もう一度操作してください');
+    }
     await new Promise((resolve) => {
       window.setTimeout(resolve, SETTLE_POLL_MS);
     });
@@ -1046,3 +1063,6 @@ editorRoot.addEventListener('dblclick', (event) => {
   const { from, to } = wordRange(target.node.data, target.offset);
   window.getSelection()?.setBaseAndExtent(target.node, from, target.node, to);
 });
+
+// 新規ページの画面は、Cosense と同じく、読み込むとタイトル行で編集を始める（#436）。
+if (newPage) beginEditing({ lineId: 'new-title', lineNumber: 1 });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { titleLc, encodeTitleForUrl, decodeTitleSegment } from '../../src/core/title.ts';
+import { titleLc, encodeTitleForUrl, decodeTitleSegment, isReservedTitle } from '../../src/core/title.ts';
 
 void test('小文字化と空白のアンダースコア化', () => {
   assert.equal(titleLc('Foo Bar'), 'foo_bar');
@@ -23,4 +23,10 @@ void test('特殊文字を含むタイトルの URL 往復', () => {
 
 void test('URL 上は空白がアンダースコアで見える', () => {
   assert.equal(encodeTitleForUrl('Foo Bar'), 'Foo_Bar');
+});
+
+// /:project/new は新規ページの画面なので、照合して new になるタイトルは予約する（#436）。
+void test('照合して new になるタイトルだけを予約する', () => {
+  for (const title of ['new', 'New', 'NEW']) assert.equal(isReservedTitle(title), true, title);
+  for (const title of ['new_', 'new page', 'news', ' new', '']) assert.equal(isReservedTitle(title), false, title);
 });

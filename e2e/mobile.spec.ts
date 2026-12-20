@@ -1086,9 +1086,33 @@ test('mobile browser でもプロジェクトのトップの新規作成とペ�
     .toEqual({ right: viewport.width, bottom: viewport.height });
   await expect(page.locator('.page-list-status')).toHaveText(/^\d+ pages$/);
 
+  // 新規作成はタイトルを聞かず、新規ページの画面を開く（#436）。
   await page.locator('#create-page-button').tap();
-  await expect(page.locator('#create-page-dialog')).toBeVisible();
+  await expect(page).toHaveURL('/e2e/new');
+  await expect(page.locator('#editor-root .cm-line')).toHaveText(['']);
   await expectMobileLayout(page, expectedWidth);
+});
+
+test('mobile browser でも新規ページの画面で書き始め、書いたタイトルでページを作る', async ({ page }, testInfo) => {
+  await loginE2eAccount(page, 'new-page-mobile-e2e');
+  const project = `new-page-mobile-${testInfo.workerIndex}-${testInfo.repeatEachIndex}`;
+  const response = await page.request.post(`/api/knot/projects/${project}`, { headers: { 'X-Knot-Client': 'e2e' } });
+  expect(response.ok()).toBe(true);
+
+  await page.goto(`/${project}/new`);
+  await expect(page.locator('#editor-root .cm-line')).toHaveText(['']);
+  // 端末のキーボードは利用者の操作で開くので、タイトル行を tap してから書く。
+  await page.locator('#editor-root .cm-line').first().tap();
+  await expect(page.locator('#editor-root .cm-content')).toBeFocused();
+  // 改行を含む字は、ほかの mobile の題材と同じく insertText の input event で入れる。Playwright の mobile WebKit では、
+  // keyboard.type の直後に改行と字を insertText すると、改行の後の字が入らなかった（既存ページの本文の行でも同じ）。
+  await page.keyboard.insertText('Mobile page\nbody');
+  await expect(page.locator('#editor-root .cm-line')).toHaveText(['Mobile page', 'body']);
+
+  await expect(page.locator('#save-status')).toHaveText('保存済み');
+  await expect(page).toHaveURL(`/${project}/Mobile_page`);
+  const saved = await page.request.get(`/api/pages/${project}/Mobile%20page`);
+  expect((await saved.json()).lines.map((line: { text: string }) => line.text)).toEqual(['Mobile page', 'body']);
 });
 
 test('mobile browser でもプロジェクトのトップの並び替えを tap で選べる', async ({ page }, testInfo) => {

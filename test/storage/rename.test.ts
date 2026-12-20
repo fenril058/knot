@@ -18,13 +18,13 @@ void test('rename はタイトル行の update コミットに帰着する', asy
   const project = await storage.ensureProject('proj', now);
   const pageId = await seedPage(storage, project.id, 'Old', ['body'], now);
   const result = await storage.renamePage({
-    projectId: project.id, pageId, baseVersion: 1, newTitle: 'New', rewriteLinks: false, actorId: 'u', now: now + 10,
+    projectId: project.id, pageId, baseVersion: 1, newTitle: 'Moved', rewriteLinks: false, actorId: 'u', now: now + 10,
   });
   assert.equal(result.kind, 'applied');
   const page = await storage.getPageById(pageId);
-  assert.equal(page!.title, 'New');
+  assert.equal(page!.title, 'Moved');
   assert.equal(page!.version, 2);
-  assert.equal(page!.lines[0]!.text, 'New');
+  assert.equal(page!.lines[0]!.text, 'Moved');
   assert.equal(await storage.getPageByTitle(project.id, 'old'), null);
 });
 
@@ -81,7 +81,7 @@ void test('逆リンクの永続化失敗時はタイトル変更を含めて SQ
     projectId: project.id,
     pageId: targetId,
     baseVersion: 1,
-    newTitle: 'New',
+    newTitle: 'Moved',
     rewriteLinks: true,
     actorId: 'u',
     now: now + 10,
@@ -113,7 +113,7 @@ void test('baseVersion 不一致は conflict reason version で最新を返す',
     projectId: project.id, pageId, baseVersion: 1, newTitle: 'Mid', rewriteLinks: false, actorId: 'u', now: now + 5,
   });
   const stale = await storage.renamePage({
-    projectId: project.id, pageId, baseVersion: 1, newTitle: 'New', rewriteLinks: false, actorId: 'u', now: now + 10,
+    projectId: project.id, pageId, baseVersion: 1, newTitle: 'Moved', rewriteLinks: false, actorId: 'u', now: now + 10,
   });
   assert.equal(stale.kind, 'conflict');
   assert.equal(stale.kind === 'conflict' ? stale.reason : '', 'version');

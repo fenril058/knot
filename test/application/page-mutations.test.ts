@@ -212,15 +212,15 @@ void test('rename と逆リンク書き換えを一つの application transactio
     projectId: 'project',
     pageId: 'target',
     baseVersion: 1,
-    newTitle: 'New',
+    newTitle: 'Moved',
     rewriteLinks: true,
     actorId: 'actor',
     now: now + 1,
   });
 
   assert.equal(result.kind, 'applied');
-  assert.equal(repository.pages.get('target')?.title, 'New');
-  assert.equal(repository.pages.get('source')?.lines[1]?.text, '[New]');
+  assert.equal(repository.pages.get('target')?.title, 'Moved');
+  assert.equal(repository.pages.get('source')?.lines[1]?.text, '[Moved]');
   assert.equal(repository.pages.get('source')?.version, 2);
 });
 
@@ -232,7 +232,7 @@ void test('stale な rename は旧タイトルを再利用した別ページも�
     projectId: 'project',
     pageId: 'target',
     baseVersion: 1,
-    newTitle: 'New',
+    newTitle: 'Moved',
     rewriteLinks: false,
     actorId: 'actor',
     now: now + 1,
@@ -255,11 +255,11 @@ void test('stale な rename は旧タイトルを再利用した別ページも�
   assert.equal(stale.kind, 'conflict');
   assert.equal(stale.kind === 'conflict' ? stale.reason : '', 'version');
   assert.equal(stale.kind === 'conflict' ? stale.page.id : '', 'target');
-  assert.equal(stale.kind === 'conflict' ? stale.page.title : '', 'New');
+  assert.equal(stale.kind === 'conflict' ? stale.page.title : '', 'Moved');
   assert.equal(stale.kind === 'conflict' ? stale.page.version : 0, 2);
   assert.equal(repository.transactionCount, transactionCount + 1);
   assert.equal(repository.mutations.length, mutationCount);
-  assert.equal(repository.pages.get('target')?.title, 'New');
+  assert.equal(repository.pages.get('target')?.title, 'Moved');
   assert.equal(repository.pages.get('replacement')?.title, 'Old');
   assert.equal(repository.pages.get('replacement')?.version, 1);
   assert.equal(repository.pages.get('source')?.lines[1]?.text, '[Old]');
@@ -273,7 +273,7 @@ void test('全文置換は pageId の取得と version 照合から保存まで�
     projectId: 'project',
     pageId: 'target',
     baseVersion: 1,
-    newTitle: 'New',
+    newTitle: 'Moved',
     rewriteLinks: false,
     actorId: 'actor',
     now: now + 1,
@@ -297,10 +297,10 @@ void test('全文置換は pageId の取得と version 照合から保存まで�
   assert.equal(stale.kind, 'conflict');
   assert.equal(stale.kind === 'conflict' ? stale.reason : '', 'version');
   assert.equal(stale.kind === 'conflict' ? stale.page.id : '', 'target');
-  assert.equal(stale.kind === 'conflict' ? stale.page.title : '', 'New');
+  assert.equal(stale.kind === 'conflict' ? stale.page.title : '', 'Moved');
   assert.equal(stale.kind === 'conflict' ? stale.page.version : 0, 2);
   assert.equal(repository.mutations.length, mutationCount);
-  assert.deepEqual(repository.pages.get('target')?.lines.map((line) => line.text), ['New', 'original']);
+  assert.deepEqual(repository.pages.get('target')?.lines.map((line) => line.text), ['Moved', 'original']);
   assert.equal(repository.pages.get('target')?.version, 2);
   assert.deepEqual(repository.pages.get('replacement')?.lines.map((line) => line.text), ['Old', 'replacement']);
   assert.equal(repository.pages.get('replacement')?.version, 1);
@@ -316,7 +316,7 @@ void test('逆リンク commit の失敗時は rename 全体を rollback する'
     projectId: 'project',
     pageId: 'target',
     baseVersion: 1,
-    newTitle: 'New',
+    newTitle: 'Moved',
     rewriteLinks: true,
     actorId: 'actor',
     now: now + 1,

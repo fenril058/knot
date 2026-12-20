@@ -118,7 +118,7 @@ void test('別クライアントがタイトルを変更しても pageId で元�
     pageId: page!.id,
     commitId: ulid(),
     baseVersion: 1,
-    ops: [{ type: 'update', id: titleId, text: 'New' }],
+    ops: [{ type: 'update', id: titleId, text: 'Renamed' }],
   });
 
   const stale = await post('Old', {
@@ -132,7 +132,7 @@ void test('別クライアントがタイトルを変更しても pageId で元�
   const response = await stale.json();
   assert.equal(response.reason, 'version');
   assert.equal(response.page.id, page!.id);
-  assert.equal(response.page.title, 'New');
+  assert.equal(response.page.title, 'Renamed');
 });
 
 void test('pageId は URL のプロジェクト外にあるページを参照できない', async () => {
@@ -198,6 +198,18 @@ void test('クライアント不正は 400', async () => {
   assert.equal(malformed.status, 400);
   const noJson = await post('P', undefined); // body なし
   assert.equal(noJson.status, 400);
+});
+
+// /proj/new は新規ページの画面なので、new というタイトルのページは作れない（#436）。
+void test('タイトルが new のページを作るコミットは 400 で、ページを作らない', async () => {
+  const { s, post } = await setup();
+  const create = await post('new', {
+    commitId: ulid(), baseVersion: 0, ops: [{ type: 'insert', id: ulid(), after: '_head', text: 'new' }],
+  });
+  assert.equal(create.status, 400);
+  assert.deepEqual(await create.json(), { error: 'bad_commit', message: 'reserved title: new' });
+  const project = await s.storage.getProject('proj');
+  assert.equal(await s.storage.getPageByTitle(project!.id, 'new'), null);
 });
 
 // _head は先頭への挿入のアンカーなので、行の ID にすると、コミットを再生した本文が保存した本文と食い違う（#390）。

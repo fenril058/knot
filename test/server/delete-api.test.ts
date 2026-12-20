@@ -77,7 +77,7 @@ void test('旧タイトルの再利用後も pageId で元ページを追跡し�
     projectId: project.id,
     pageId: originalId,
     baseVersion: 1,
-    newTitle: 'New',
+    newTitle: 'Moved',
     rewriteLinks: false,
     actorId: 'u',
     now: s.clock.t + 1,
@@ -95,7 +95,7 @@ void test('旧タイトルの再利用後も pageId で元ページを追跡し�
   const conflict = await stale.json();
   assert.equal(conflict.reason, 'version');
   assert.equal(conflict.page.id, originalId);
-  assert.equal(conflict.page.title, 'New');
+  assert.equal(conflict.page.title, 'Moved');
   assert.equal(conflict.page.version, 2);
   const original = await s.storage.getPageById(originalId);
   assert.equal(original!.deleted, false);

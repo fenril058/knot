@@ -3,7 +3,7 @@ import { alignLines, diffLines } from '../../core/diff.ts';
 import { ulid } from '../../core/id.ts';
 import { type Line, type LineOp } from '../../core/ops.ts';
 import { rebase, type RebaseConflict } from '../../core/rebase.ts';
-import { titleLc } from '../../core/title.ts';
+import { isReservedTitle, titleLc } from '../../core/title.ts';
 import { documentChanges, type DocumentChange } from './documentChanges.ts';
 
 export type Snapshot = { version: number; lines: Line[] };
@@ -65,6 +65,9 @@ export type SyncEffect =
 
 type Inflight = PendingRecord & { expectedLines: Line[] };
 type SyncStatus = 'saved' | 'saving' | 'dirty' | 'conflict' | 'error';
+// タイトル行の字のために保存を止めている理由（#436）。empty はページを作る前のタイトル行が空のとき、reserved は
+// タイトル行が new のとき（core/title.ts）。どちらもサーバは受け付けないので、送らずにタイトル行の書き換えを待つ。
+export type BlockingTitle = 'empty' | 'reserved';
 
 export class SyncEngine {
   readonly #userId: string;
@@ -177,6 +180,14 @@ export class SyncEngine {
     return this.#confirmed.version;
   }
 
+  get blockingTitle(): BlockingTitle | undefined {
+    const title = this.#buffer[0] ?? '';
+    if (this.#creating() && title.trim() === '') return 'empty';
+    // 既に new というページがあれば（予約する前に作られたもの）、その編集は止めない。サーバも止めない。
+    if (isReservedTitle(title) && !isReservedTitle(this.#confirmed.lines[0]?.text ?? '')) return 'reserved';
+    return undefined;
+  }
+
   bufferChanged(texts: string[]): SyncEffect[] {
     this.#buffer = [...texts];
     this.#hasBufferChanged = true;
@@ -220,6 +231,7 @@ export class SyncEngine {
       this.#unsavedDraftStored = false;
       return [{ type: 'persist', record: null }];
     }
+    if (this.blockingTitle !== undefined) return this.#holdForTitle();
     return this.#startCommit(ops);
   }
 
@@ -240,6 +252,11 @@ export class SyncEngine {
     if (ops.length === 0) {
       this.#status = 'saved';
       return effects;
+    }
+    if (this.blockingTitle !== undefined) {
+      // 送ったコミットの回復記録は、止めた編集の記録で置き換える。残す字が無ければ消すだけにする。
+      const held = this.#holdForTitle();
+      return held.length === 0 ? effects : held;
     }
     effects.push(...this.#startCommit(ops));
     return effects;
@@ -360,13 +377,31 @@ export class SyncEngine {
     ];
   }
 
+  // ページがまだ無い（作る前の）とき。
+  #creating(): boolean {
+    return this.#confirmed.version === 0 && this.#confirmed.lines.length === 0;
+  }
+
+  // タイトル行のために送らない間も、書いた字は回復記録に残す。何も書いていなければ残さない。
+  #holdForTitle(): SyncEffect[] {
+    this.#status = 'dirty';
+    const record = this.#buffer.some((text) => text.trim() !== '') ? this.#unsavedDraft() : null;
+    if (record === null && !this.#unsavedDraftStored) return [];
+    this.#unsavedDraftStored = record !== null;
+    return [{ type: 'persist', record }];
+  }
+
   #startCommit(ops: LineOp[]): SyncEffect[] {
+    const expectedLines = applyOps(this.#confirmed.lines, ops, this.#context(this.#confirmed.version + 1));
+    // ページを作るコミットは、開いたときのタイトルではなく、その時点のタイトル行のタイトルへ送る（#436）。
+    // 新規ページの画面はタイトルを持たずに始まり、ページの無いタイトルの画面でもタイトル行を書き換えられる。
+    const title = this.#creating() ? expectedLines[0]?.text ?? this.#currentTitle : this.#currentTitle;
     const record: PendingRecord = {
       commitId: this.#makeId(),
       baseVersion: this.#confirmed.version,
       ops,
       baseLines: [...this.#confirmed.lines],
-      title: this.#currentTitle,
+      title,
       ...(this.#pageId === undefined ? {} : { pageId: this.#pageId }),
       ...(this.#conflictCandidate === null
         ? {}
@@ -377,14 +412,7 @@ export class SyncEngine {
             },
           }),
     };
-    this.#inflight = {
-      ...record,
-      expectedLines: applyOps(
-        this.#confirmed.lines,
-        ops,
-        this.#context(this.#confirmed.version + 1),
-      ),
-    };
+    this.#inflight = { ...record, expectedLines };
     this.#status = 'saving';
     this.#unsavedDraftStored = false;
     return [this.#sendEffect(record), { type: 'persist', record }];

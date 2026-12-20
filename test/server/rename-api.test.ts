@@ -33,7 +33,7 @@ void test('rewriteLinks 省略時は書き換えない', async () => {
   const { s, project, rename } = await setup();
   const pageId = await seedPage(s.storage, project.id, 'Old', ['x'], s.clock.t);
   const srcId = await seedPage(s.storage, project.id, 'Src', ['[Old]'], s.clock.t + 1);
-  const res = await rename('Old', { pageId, baseVersion: 1, newTitle: 'New' });
+  const res = await rename('Old', { pageId, baseVersion: 1, newTitle: 'Moved' });
   assert.equal(res.status, 200);
   assert.deepEqual((await res.json()).rewritten, []);
   const src = await s.storage.getPageById(srcId);
@@ -116,7 +116,7 @@ void test('旧タイトルの再利用後も pageId で元ページを追跡し�
     projectId: project.id,
     pageId: originalId,
     baseVersion: 1,
-    newTitle: 'New',
+    newTitle: 'Moved',
     rewriteLinks: false,
     actorId: 'u',
     now: s.clock.t + 2,
@@ -130,10 +130,10 @@ void test('旧タイトルの再利用後も pageId で元ページを追跡し�
   const conflict = await stale.json();
   assert.equal(conflict.reason, 'version');
   assert.equal(conflict.page.id, originalId);
-  assert.equal(conflict.page.title, 'New');
+  assert.equal(conflict.page.title, 'Moved');
   assert.equal(conflict.page.version, 2);
   const original = await s.storage.getPageById(originalId);
-  assert.equal(original!.title, 'New');
+  assert.equal(original!.title, 'Moved');
   assert.equal(original!.version, 2);
   const replacement = await s.storage.getPageById(replacementId);
   assert.equal(replacement!.title, 'Old');

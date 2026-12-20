@@ -3,7 +3,7 @@ import { diffLines } from '../core/diff.ts';
 import { ulid } from '../core/id.ts';
 import { rewritePageLinks } from '../core/links.ts';
 import { OpsError, type Line, type LineOp } from '../core/ops.ts';
-import { titleLc } from '../core/title.ts';
+import { isReservedTitle, titleLc } from '../core/title.ts';
 import { opsHash } from '../storage/hash.ts';
 import { validateImportLines } from './importValidation.ts';
 import { derivePageData, type DerivedPageData } from './pageDerivedData.ts';
@@ -118,6 +118,11 @@ function prepareCommit(
   if (current === null && deleted) throw new BadCommitError('page creation must leave at least one line');
   const newTitle = deleted ? current!.title : lines[0]!.text;
   const newTitleLc = titleLc(newTitle);
+  // /:project/new は新規ページの画面なので、タイトルが new になるページは作らない（#436）。作成、タイトル行の
+  // 書き換え、リネーム、本文の置き換えは、どれもここを通る。既に new のページがあれば、その編集は止めない。
+  if (isReservedTitle(newTitle) && current?.titleLc !== newTitleLc) {
+    throw new BadCommitError(`reserved title: ${newTitle}`);
+  }
   const after: PageSnapshot = {
     id: pageId,
     projectId,

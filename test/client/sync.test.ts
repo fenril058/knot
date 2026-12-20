@@ -103,6 +103,99 @@ void test('手元のタイトルが大文字小文字だけ違うときは、先
   assert.ok(effect(effects, 'send')?.commit.ops.every((op) => op.type === 'insert'));
 });
 
+// 新規ページの画面（/:project/new、#436）はタイトルを持たずに始まる。ページを作る保存は、開いたときのタイトルではなく、
+// その時点のタイトル行のタイトルへ送る。
+void test('ページを作る保存は、その時点のタイトル行のタイトルへ送る', () => {
+  const sync = newPageEngine('');
+  sync.bufferChanged(['Today', 'body']);
+  const effects = sync.flush();
+  const sent = effect(effects, 'send');
+  assert.equal(sent?.title, 'Today');
+  assert.equal(sent?.commit.baseVersion, 0);
+  const persisted = effect(effects, 'persist')?.record;
+  assert.equal(persisted?.kind, undefined);
+  assert.equal(persisted?.title, 'Today');
+});
+
+void test('ページの無いタイトルの画面で、最初の保存の前にタイトル行を書き換えたら、書き換えたタイトルで作る', () => {
+  const sync = newPageEngine('Old');
+  sync.bufferChanged(['Renamed', 'body']);
+  assert.equal(effect(sync.flush(), 'send')?.title, 'Renamed');
+});
+
+void test('ページを作る前は、タイトル行が空の間は送らず、書いた本文を回復記録に残す', () => {
+  for (const emptyTitle of ['', '  ']) {
+    const sync = newPageEngine('');
+    sync.bufferChanged([emptyTitle, 'body']);
+    assert.equal(sync.blockingTitle, 'empty');
+    const effects = sync.flush();
+    assert.equal(effect(effects, 'send'), undefined);
+    assert.equal(sync.status, 'dirty');
+    assert.deepEqual(effect(effects, 'persist')?.record, {
+      kind: 'unsaved-draft', confirmed: { version: 0, lines: [] }, title: '', texts: [emptyTitle, 'body'],
+    });
+
+    sync.bufferChanged(['Title', 'body']);
+    assert.equal(sync.blockingTitle, undefined);
+    assert.equal(effect(sync.flush(), 'send')?.title, 'Title');
+  }
+});
+
+void test('ページを作る前に、何も書いていない空のタイトル行だけなら、送らず回復記録も残さない', () => {
+  const sync = newPageEngine('');
+  sync.bufferChanged(['x']);
+  sync.bufferChanged(['']);
+  assert.deepEqual(sync.flush(), []);
+  assert.equal(sync.blockingTitle, 'empty');
+});
+
+void test('タイトル行が new の間は、ページを作る保存を送らない', () => {
+  const sync = newPageEngine('');
+  sync.bufferChanged(['New', 'body']);
+  assert.equal(sync.blockingTitle, 'reserved');
+  const effects = sync.flush();
+  assert.equal(effect(effects, 'send'), undefined);
+  assert.equal(effect(effects, 'persist')?.record?.kind, 'unsaved-draft');
+});
+
+void test('既存ページのタイトル行を new に書き換えている間は送らず、書き換えをやめたら送る', () => {
+  const sync = engine([line('title', 'Old'), line('body', 'body')]);
+  sync.bufferChanged(['new', 'body']);
+  assert.equal(sync.blockingTitle, 'reserved');
+  assert.equal(effect(sync.flush(), 'send'), undefined);
+  assert.equal(sync.status, 'dirty');
+
+  sync.bufferChanged(['news', 'body']);
+  assert.equal(sync.blockingTitle, undefined);
+  assert.equal(effect(sync.flush(), 'send')?.commit.ops[0]?.type, 'update');
+});
+
+void test('送信中にタイトル行を new に書き換えたら、成功応答の後も続きを送らない', () => {
+  const sync = engine([line('title', 'Old'), line('body', 'body')]);
+  sync.bufferChanged(['Old', 'changed']);
+  sync.flush();
+  sync.bufferChanged(['new', 'changed']);
+  const effects = sync.ackSuccess(2);
+  assert.equal(effect(effects, 'send'), undefined);
+  assert.equal(sync.status, 'dirty');
+  assert.equal(sync.blockingTitle, 'reserved');
+});
+
+void test('タイトル行が空のまま残した回復記録を戻すと、タイトルを書いたときにそのタイトルで作る', () => {
+  const sync = new SyncEngine({
+    snapshot: { version: 0, lines: [] },
+    title: '',
+    userId: 'self',
+    isNew: false,
+    unsavedDraft: { kind: 'unsaved-draft', confirmed: { version: 0, lines: [] }, title: '', texts: ['', 'body'] },
+    makeId: idGenerator(),
+    now: () => 100,
+  });
+  assert.equal(sync.blockingTitle, 'empty');
+  sync.bufferChanged(['Restored', 'body']);
+  assert.equal(effect(sync.flush(), 'send')?.title, 'Restored');
+});
+
 void test('送信中の追加編集は成功応答後に新 snapshot 基準の第2コミットになる', () => {
   const sync = engine([line('title', 'Title'), line('body', 'body')]);
   sync.bufferChanged(['Title', 'first']);
