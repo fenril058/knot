@@ -310,6 +310,7 @@ function renderStatus(): void {
   const blockingLabels = {
     empty: 'タイトルを書くと保存します',
     reserved: reservedTitleMessage(engine.titleLine),
+    exists: `「${engine.titleLine}」というページは既にあります`,
   } as const;
   saveStatus.hidden = false;
   const message = statusMessage ?? (blocking === undefined ? labels[engine.status] : blockingLabels[blocking]);
@@ -581,7 +582,9 @@ async function restorePending(record: EditorRecord): Promise<Recovery | null> {
       }
     }
     const acknowledged = restored.ackSuccess(result.version, result.pageId);
-    if (latest !== null && latest.snapshot.version > result.version) {
+    // タイトル行のために送らずに止めた手元の編集は、サーバにもっと新しい版があっても捨てない。タイトル行を直して
+    // 送ると、古い版を基準にしたコミットの 409 からリベースする（#438 のレビュー）。
+    if (latest !== null && latest.snapshot.version > result.version && restored.blockingTitle === undefined) {
       if (acknowledged.some((effect) => effect.type === 'send')) {
         const effects = restored.ackConflict({
           id: latest.id,
@@ -967,7 +970,8 @@ resolveConflictButton.addEventListener('click', () => {
   resolveConflictButton.disabled = true;
   statusMessage = undefined;
   const effects = engine.resolveConflict();
-  if (engine.status === 'saved') clearConflictPanel();
+  // タイトル行のために送らずに止めたとき（dirty）も、競合は解決済みなので競合の表示を閉じる。
+  if (engine.status === 'saved' || engine.status === 'dirty') clearConflictPanel();
   void executeEffects(effects);
   renderStatus();
 });

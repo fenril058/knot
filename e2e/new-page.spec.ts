@@ -190,20 +190,58 @@ test('ページの無いタイトルの画面で、最初の保存の前にタ�
 
 // 既にあるタイトルを書くと、同じタイトルのページを並行して作ったとき（#381）と同じく、先にあるページのタイトル行を
 // 手元のタイトル行として扱い、本文を合わせる。Cosense の `_2` にはしない（#436 の範囲外）。
-test('新規ページの画面で既にあるタイトルを書くと、先にあるページに本文を合わせる', async ({ page }, testInfo) => {
+// 書いたタイトルのページが既にあっても、そのページに合わせない。打ちかけのタイトル（Java と打って止まり、Script と
+// 続ける途中）で先にあるページへ乗り換えると、続きの入力でそのページをリネームしていた（#438 のレビュー）。
+test('新規ページの画面で既にあるタイトルを書くと、保存せず理由を出し、続けて書いたタイトルで作る', async ({ page }, testInfo) => {
   const project = await createProject(page, testInfo, 'new-page-existing');
-  await createPageIn(page, project, 'Existing', ['existing body']);
+  await createPageIn(page, project, 'Java', ['existing body']);
   await page.goto(`/${project}/new`);
   await expect(page.locator('#editor-root .cm-content')).toBeFocused();
 
-  await page.keyboard.insertText('Existing\nnew body');
+  await page.keyboard.type('Java');
+  await waitLongerThanAutosave(page);
+
+  await expect(page.locator('#save-status')).toHaveText('「Java」というページは既にあります');
+  await expect(page).toHaveURL(`/${project}/new`);
+  await expect(page.locator('#editor-root .cm-line')).toHaveText(['Java']);
+
+  await page.keyboard.type('Script');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('new body');
 
   await expect(page.locator('#save-status')).toHaveText('保存済み');
-  await expect(page).toHaveURL(`/${project}/Existing`);
-  const lines = await pageLines(page, project, 'Existing');
-  expect(lines[0]).toBe('Existing');
-  expect(lines.toSorted()).toEqual(['Existing', 'existing body', 'new body'].toSorted());
-  expect(await pageTitles(page, project)).toEqual(['Existing']);
+  await expect(page).toHaveURL(`/${project}/JavaScript`);
+  expect(await pageLines(page, project, 'JavaScript')).toEqual(['JavaScript', 'new body']);
+  expect(await pageLines(page, project, 'Java')).toEqual(['Java', 'existing body']);
+  expect((await pageTitles(page, project)).toSorted()).toEqual(['Java', 'JavaScript']);
+});
+
+// 送信中のコミットの回復記録を再読み込みで戻したとき、その後にほかの編集が入っていても、予約のタイトルのために
+// 止めている手元の編集を捨てない（#438 のレビュー）。
+test('予約のタイトルのために止めた編集は、再送の後にほかの編集が入っていても、戻したときに捨てない', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'new-page-restore-held');
+  await createPageIn(page, project, 'Held', ['body']);
+  const created = await (await page.request.get(`/api/pages/${project}/Held`)).json();
+  const baseLines = created.lines.map((line: Record<string, unknown>) => ({ ...line, updatedVersion: created.version }));
+  // 手元から送ったコミット（応答は届かなかった）と、その後のほかの人の編集を、サーバに先に入れておく。
+  const sent = { commitId: 'held-sent', baseVersion: created.version, ops: [{ type: 'update', id: 'Held-1', text: 'sent' }] };
+  for (const commit of [sent, { commitId: 'held-remote', baseVersion: created.version + 1, ops: [{ type: 'update', id: 'Held-1', text: 'remote' }] }]) {
+    const response = await page.request.post(`/api/knot/pages/${project}/Held/commits`, { headers: { 'X-Knot-Client': 'e2e' }, data: commit });
+    expect(response.ok()).toBe(true);
+  }
+
+  await page.goto(`/${project}/Held`);
+  await page.evaluate(({ key, record }) => localStorage.setItem(key, JSON.stringify(record)), {
+    key: `knot:pending:${project}/page:${created.id}/editor:held`,
+    record: { ...sent, baseLines, title: 'Held', pageId: created.id, draftTexts: ['new', 'draft'] },
+  });
+  await startEditing(page);
+  await expect(page.locator('#recovery-dialog')).toBeVisible();
+  await page.locator('#recovery-records button').first().click();
+
+  await expect(page.locator('#editor-root .cm-line')).toHaveText(['new', 'draft']);
+  await expect(page.locator('#save-status')).toHaveText('「new」はタイトルに使えません');
+  expect(await pageLines(page, project, 'Held')).toEqual(['Held', 'remote']);
 });
 
 test('リネームと複製で予約のタイトルを指定すると、送らずに理由を出す', async ({ page }, testInfo) => {

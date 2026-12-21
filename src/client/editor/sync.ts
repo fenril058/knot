@@ -40,6 +40,9 @@ export type UnsavedDraftRecord = {
   title: string;
   texts: string[];
   pageId?: string;
+  // ページを作るコミットを送って、そのタイトルのページが既にあると分かったときの、送ったタイトル。戻したときも
+  // 止めた理由を出すため。
+  existingTitle?: string;
 };
 
 export type EditorRecord = PendingRecord | ConflictDraftRecord | UnsavedDraftRecord;
@@ -66,9 +69,9 @@ export type SyncEffect =
 type Inflight = PendingRecord & { expectedLines: Line[] };
 type SyncStatus = 'saved' | 'saving' | 'dirty' | 'conflict' | 'error';
 // タイトル行の字のために保存を止めている理由（#436）。empty はページを作る前のタイトル行が空のとき、reserved は
-// タイトル行が予約のタイトル（new、.、..。core/title.ts）のとき。どちらもサーバは受け付けないので、送らずに
-// タイトル行の書き換えを待つ。
-export type BlockingTitle = 'empty' | 'reserved';
+// タイトル行が予約のタイトル（new、.、..。core/title.ts）のとき、exists はページを作る前のタイトル行のページが
+// 既にあるとき（ページを作るコミットの 409 で知る）。どれも送らずにタイトル行の書き換えを待つ。
+export type BlockingTitle = 'empty' | 'reserved' | 'exists';
 
 export class SyncEngine {
   readonly #userId: string;
@@ -89,6 +92,10 @@ export class SyncEngine {
   #recordDirty = false;
   #status: SyncStatus = 'saved';
   #currentTitle: string;
+  // ページを作るコミットを送って、そのタイトルのページが既にあると分かったときの、送ったタイトル。409 で返るページの
+  // タイトルではない。サーバが URL のタイトルを別のページに解く（%45 が E になるなど）と、返るタイトルは送った
+  // タイトルと違い、それで比べると同じ 409 へすぐ再送し続ける。
+  #existingTitle: string | undefined;
   #pageId: string | undefined;
 
   constructor(init: {
@@ -153,6 +160,7 @@ export class SyncEngine {
       this.#currentTitle = init.unsavedDraft.title;
       this.#pageId = init.unsavedDraft.pageId;
       this.#buffer = [...init.unsavedDraft.texts];
+      this.#existingTitle = init.unsavedDraft.existingTitle;
       this.#hasBufferChanged = true;
       this.#blockedDraft = true;
       this.#unsavedDraftStored = true;
@@ -192,6 +200,9 @@ export class SyncEngine {
     if (this.#creating() && title.trim() === '') return 'empty';
     // 予約する前からある new のページは、照合して同じタイトルのままの編集を止めない。サーバも止めない。
     if (isReservedTitleChange(title, this.#confirmed.lines[0]?.text)) return 'reserved';
+    if (this.#creating() && this.#existingTitle !== undefined && titleLc(title) === titleLc(this.#existingTitle)) {
+      return 'exists';
+    }
     return undefined;
   }
 
@@ -260,17 +271,14 @@ export class SyncEngine {
       this.#status = 'saved';
       return effects;
     }
-    if (this.blockingTitle !== undefined) {
-      // 送ったコミットの回復記録は、止めた編集の記録で置き換える。残す字が無ければ消すだけにする。
-      const held = this.#holdForTitle();
-      return held.length === 0 ? effects : held;
-    }
+    if (this.blockingTitle !== undefined) return this.#holdReplacingRecord();
     effects.push(...this.#startCommit(ops));
     return effects;
   }
 
   ackConflict(latest: { id?: string; version: number; title: string; lines: Line[] }): SyncEffect[] {
     if (this.#inflight === null) return [];
+    if (this.#creating() && !this.#adoptsCreatedPage(latest.title)) return this.#refuseExistingPage(this.#inflight.title);
 
     const sentLines = this.#inflight.expectedLines;
     const localOps = diffLines(sentLines, this.#buffer, this.#makeId);
@@ -319,10 +327,12 @@ export class SyncEngine {
 
     this.#conflictCandidate = null;
     this.#conflicts = [];
-    const effects = this.#startCommit(result.ops);
-    const rebasedLines = this.#inflightLines();
+    const rebasedLines = applyOps(latest.lines, result.ops, this.#context(latest.version + 1));
     this.#buffer = rebasedLines.map(({ text }) => text);
-    return [replaceDocumentEffect(local, rebasedLines, { excludeFromUndoHistory: true }), ...effects];
+    const replaced = replaceDocumentEffect(local, rebasedLines, { excludeFromUndoHistory: true });
+    // リベースした結果も、flush と同じくタイトル行が送れないタイトルなら送らない。
+    if (this.blockingTitle !== undefined) return [replaced, ...this.#holdReplacingRecord()];
+    return [replaced, ...this.#startCommit(result.ops)];
   }
 
   restoredEffects(): SyncEffect[] {
@@ -351,6 +361,11 @@ export class SyncEngine {
       this.#hasBufferChanged = false;
       this.#status = 'saved';
       return [{ type: 'persist', record: null }];
+    }
+    if (this.blockingTitle !== undefined) {
+      this.#conflictCandidate = null;
+      this.#conflicts = [];
+      return this.#holdReplacingRecord();
     }
     return this.#startCommit(ops);
   }
@@ -396,6 +411,32 @@ export class SyncEngine {
     if (record === null && !this.#unsavedDraftStored) return [];
     this.#unsavedDraftStored = record !== null;
     return [{ type: 'persist', record }];
+  }
+
+  // 送ったコミットや競合の回復記録は、止めた編集の記録で置き換える。残す字が無ければ消すだけにする。
+  #holdReplacingRecord(): SyncEffect[] {
+    const held = this.#holdForTitle();
+    return held.length === 0 ? [{ type: 'persist', record: null }] : held;
+  }
+
+  // ページを作るコミットが、同じタイトルのページとの 409 になったとき、そのページに合わせる（#381）のは、開いた
+  // タイトルのページが先に作られ、タイトル行も今そのタイトルのときだけ。新規ページの画面で書いたタイトルや、
+  // 書き換えたタイトルのページに合わせると、打ちかけのタイトル（Java と打って止まり、Script と続ける途中など）で
+  // 先にあるページへ乗り換え、本文を書き込んだりリネームしたりする（#438 のレビュー）。
+  #adoptsCreatedPage(latestTitle: string): boolean {
+    const latestLc = titleLc(latestTitle);
+    return titleLc(this.#currentTitle) === latestLc && titleLc(this.#buffer[0] ?? '') === latestLc;
+  }
+
+  // 書いたタイトルのページが既にあるとき。そのページに合わせず作る前に戻し、タイトル行を書き換えるまで止める。
+  // 送信中にタイトル行を書き換えていれば、書き換えたタイトルで作り直す。
+  #refuseExistingPage(sentTitle: string): SyncEffect[] {
+    this.#inflight = null;
+    this.#retryPending = false;
+    this.#recordDirty = false;
+    this.#existingTitle = sentTitle;
+    if (this.blockingTitle !== undefined) return this.#holdReplacingRecord();
+    return this.#startCommit(diffLines(this.#confirmed.lines, this.#buffer, this.#makeId));
   }
 
   #startCommit(ops: LineOp[]): SyncEffect[] {
@@ -463,11 +504,6 @@ export class SyncEngine {
     return { userId: this.#userId, now: this.#now(), version };
   }
 
-  #inflightLines(): Line[] {
-    if (this.#inflight === null) throw new Error('inflight commit is missing');
-    return this.#inflight.expectedLines;
-  }
-
   #updateCurrentTitle(): void {
     const title = this.#confirmed.lines[0]?.text;
     if (title !== undefined) this.#currentTitle = title;
@@ -493,6 +529,7 @@ export class SyncEngine {
       title: this.#currentTitle,
       texts: [...this.#buffer],
       ...(this.#pageId === undefined ? {} : { pageId: this.#pageId }),
+      ...(this.#creating() && this.#existingTitle !== undefined ? { existingTitle: this.#existingTitle } : {}),
     };
   }
 
@@ -738,5 +775,6 @@ function isUnsavedDraftRecord(value: unknown): value is UnsavedDraftRecord {
     && typeof value.title === 'string'
     && Array.isArray(value.texts)
     && value.texts.every((text) => typeof text === 'string')
-    && (value.pageId === undefined || typeof value.pageId === 'string');
+    && (value.pageId === undefined || typeof value.pageId === 'string')
+    && (value.existingTitle === undefined || typeof value.existingTitle === 'string');
 }
