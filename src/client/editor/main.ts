@@ -43,7 +43,12 @@ const SAVE_DELAY_MS = 500;
 const KEEPALIVE_BODY_LIMIT = 64 * 1024;
 const STORAGE_WARNING = 'ブラウザに未保存内容を保存できません';
 const RECOVERY_WARNING = '再読み込み後に未保存内容を自動復元できません';
-const RESERVED_TITLE_MESSAGE = '「new」はタイトルに使えません';
+const RESERVED_TITLE_ERROR_PREFIX = 'reserved title: ';
+
+// 予約のタイトル（core/title.ts）は、照合した形で出す。New と書いても「new」と出す。
+function reservedTitleMessage(title: string): string {
+  return `「${titleLc(title)}」はタイトルに使えません`;
+}
 
 const root = document.querySelector<HTMLElement>('#editor-root');
 const statusElement = document.querySelector<HTMLElement>('#save-status');
@@ -304,7 +309,7 @@ function renderStatus(): void {
   const blocking = engine.status === 'dirty' || engine.status === 'saved' ? engine.blockingTitle : undefined;
   const blockingLabels = {
     empty: 'タイトルを書くと保存します',
-    reserved: RESERVED_TITLE_MESSAGE,
+    reserved: reservedTitleMessage(engine.titleLine),
   } as const;
   saveStatus.hidden = false;
   const message = statusMessage ?? (blocking === undefined ? labels[engine.status] : blockingLabels[blocking]);
@@ -505,8 +510,8 @@ async function executeEffects(effects: readonly SyncEffect[], keepalive = false)
       await executeEffects(engine.ackBad(), keepalive);
       statusMessage = result.message === 'first line must match the URL title'
         ? 'タイトル行が URL と一致しません'
-        : result.message.startsWith('reserved title')
-          ? RESERVED_TITLE_MESSAGE
+        : result.message.startsWith(RESERVED_TITLE_ERROR_PREFIX)
+          ? reservedTitleMessage(result.message.slice(RESERVED_TITLE_ERROR_PREFIX.length))
           : `エラー: ${result.message}`;
       renderStatus();
       return;

@@ -24,7 +24,7 @@ async function setup() {
   return { db, storage, project };
 }
 
-void test('SQLite は、照合して new になるタイトルへの書き込みを拒否する（#436）', async () => {
+void test('SQLite は、照合して予約のタイトル（new、.、..）になる書き込みを拒否する（#436）', async () => {
   const { storage, project } = await setup();
   await assertReservedTitleContract(storage, project.id, 'u');
 });

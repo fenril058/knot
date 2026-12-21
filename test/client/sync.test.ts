@@ -192,8 +192,38 @@ void test('タイトル行が空のまま残した回復記録を戻すと、タ
     now: () => 100,
   });
   assert.equal(sync.blockingTitle, 'empty');
+  // 止めた理由がタイトル行にあるので、エラーではなく未保存として戻す。状態の欄に理由を出すため（#438）。
+  assert.equal(sync.status, 'dirty');
+  assert.deepEqual(sync.flush(), []);
   sync.bufferChanged(['Restored', 'body']);
   assert.equal(effect(sync.flush(), 'send')?.title, 'Restored');
+});
+
+// URL のパスの . と .. はブラウザが畳むので、そのタイトルへ送ると別の path へ届き、再送が止まらなくなる（#438）。
+void test('タイトル行が . か .. の間は、ページを作る保存も既存ページの保存も送らない', () => {
+  for (const title of ['.', '..']) {
+    const created = newPageEngine('');
+    created.bufferChanged([title, 'body']);
+    assert.equal(created.blockingTitle, 'reserved', title);
+    assert.equal(effect(created.flush(), 'send'), undefined, title);
+
+    const existing = engine([line('title', 'Old'), line('body', 'body')]);
+    existing.bufferChanged([title, 'body']);
+    assert.equal(existing.blockingTitle, 'reserved', title);
+    assert.equal(effect(existing.flush(), 'send'), undefined, title);
+  }
+});
+
+void test('予約より前からある new のページは、大文字小文字の書き換えは送り、ほかの予約のタイトルへの書き換えは送らない', () => {
+  const sync = engine([line('title', 'new'), line('body', 'body')]);
+  sync.bufferChanged(['New', 'body']);
+  assert.equal(sync.blockingTitle, undefined);
+  assert.equal(effect(sync.flush(), 'send')?.commit.ops[0]?.type, 'update');
+
+  const other = engine([line('title', 'new'), line('body', 'body')]);
+  other.bufferChanged(['.', 'body']);
+  assert.equal(other.blockingTitle, 'reserved');
+  assert.equal(effect(other.flush(), 'send'), undefined);
 });
 
 void test('送信中の追加編集は成功応答後に新 snapshot 基準の第2コミットになる', () => {

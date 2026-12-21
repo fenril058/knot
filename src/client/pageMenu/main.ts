@@ -1,13 +1,15 @@
 import { ulid } from '../../core/id.ts';
-import { encodeTitleForUrl, isReservedTitle, pageHref } from '../../core/title.ts';
+import { encodeTitleForUrl, isReservedTitle, isReservedTitleChange, pageHref, titleLc } from '../../core/title.ts';
 import { requestSettledPage, type SettledPage } from '../editSession.ts';
 import { historyRows, parseHistoryCommits, replayHistory, restoreOps, sameBodyAsLatest, type HistoryVersion } from './history.ts';
 import { duplicateOps } from './ops.ts';
 
 type DialogElements = { dialog: HTMLDialogElement; form: HTMLFormElement; error: HTMLElement };
 
-// /:project/new は新規ページの画面なので、new はタイトルにできない（#436）。サーバも拒否するが、送る前に理由を出す。
-const RESERVED_TITLE_MESSAGE = '「new」はタイトルに使えません。別のタイトルを指定してください';
+// 予約のタイトル（new、.、..。core/title.ts）にはできない（#436）。サーバも拒否するが、送る前に理由を出す。
+function reservedTitleMessage(title: string): string {
+  return `「${titleLc(title)}」はタイトルに使えません。別のタイトルを指定してください`;
+}
 
 // 呼び出し側が指定した型へ無検査で化けないよう、コンストラクタを受け取って実際に検証する。
 function requireElement<T extends Element>(selector: string, ctor: new () => T): T {
@@ -281,7 +283,7 @@ duplicate.form.addEventListener('submit', (event) => {
   event.preventDefault();
   const newTitle = duplicateTitle.value.trim();
   startOperation(duplicate, async (signal) => {
-    if (isReservedTitle(newTitle)) return showError(duplicate, signal, RESERVED_TITLE_MESSAGE);
+    if (isReservedTitle(newTitle)) return showError(duplicate, signal, reservedTitleMessage(newTitle));
     const current = await settledOrShowError(duplicate, signal);
     if (current === undefined) return;
     try {
@@ -309,9 +311,10 @@ rename.form.addEventListener('submit', (event) => {
   event.preventDefault();
   const newTitle = renameTitle.value.trim();
   startOperation(rename, async (signal) => {
-    if (isReservedTitle(newTitle)) return showError(rename, signal, RESERVED_TITLE_MESSAGE);
     const current = await settledOrShowError(rename, signal);
     if (current === undefined) return;
+    // 予約する前からある new のページを New にするような、照合して同じタイトルのままのリネームはサーバも許す。
+    if (isReservedTitleChange(newTitle, current.title)) return showError(rename, signal, reservedTitleMessage(newTitle));
     try {
       const response = await fetch(`/api/knot/pages/${encodeURIComponent(project)}/${encodeTitleForUrl(current.title)}/rename`, {
         method: 'POST',

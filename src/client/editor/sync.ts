@@ -3,7 +3,7 @@ import { alignLines, diffLines } from '../../core/diff.ts';
 import { ulid } from '../../core/id.ts';
 import { type Line, type LineOp } from '../../core/ops.ts';
 import { rebase, type RebaseConflict } from '../../core/rebase.ts';
-import { isReservedTitle, titleLc } from '../../core/title.ts';
+import { isReservedTitleChange, titleLc } from '../../core/title.ts';
 import { documentChanges, type DocumentChange } from './documentChanges.ts';
 
 export type Snapshot = { version: number; lines: Line[] };
@@ -66,7 +66,8 @@ export type SyncEffect =
 type Inflight = PendingRecord & { expectedLines: Line[] };
 type SyncStatus = 'saved' | 'saving' | 'dirty' | 'conflict' | 'error';
 // タイトル行の字のために保存を止めている理由（#436）。empty はページを作る前のタイトル行が空のとき、reserved は
-// タイトル行が new のとき（core/title.ts）。どちらもサーバは受け付けないので、送らずにタイトル行の書き換えを待つ。
+// タイトル行が予約のタイトル（new、.、..。core/title.ts）のとき。どちらもサーバは受け付けないので、送らずに
+// タイトル行の書き換えを待つ。
 export type BlockingTitle = 'empty' | 'reserved';
 
 export class SyncEngine {
@@ -155,7 +156,8 @@ export class SyncEngine {
       this.#hasBufferChanged = true;
       this.#blockedDraft = true;
       this.#unsavedDraftStored = true;
-      this.#status = 'error';
+      // タイトル行のために止めた記録なら、エラーではなく未保存として戻し、止めた理由を出す（#438 のレビュー）。
+      this.#status = this.blockingTitle === undefined ? 'error' : 'dirty';
     }
   }
 
@@ -180,11 +182,16 @@ export class SyncEngine {
     return this.#confirmed.version;
   }
 
+  // 編集中のタイトル行。保存を止めた理由を出すときに使う。
+  get titleLine(): string {
+    return this.#buffer[0] ?? '';
+  }
+
   get blockingTitle(): BlockingTitle | undefined {
-    const title = this.#buffer[0] ?? '';
+    const title = this.titleLine;
     if (this.#creating() && title.trim() === '') return 'empty';
-    // 既に new というページがあれば（予約する前に作られたもの）、その編集は止めない。サーバも止めない。
-    if (isReservedTitle(title) && !isReservedTitle(this.#confirmed.lines[0]?.text ?? '')) return 'reserved';
+    // 予約する前からある new のページは、照合して同じタイトルのままの編集を止めない。サーバも止めない。
+    if (isReservedTitleChange(title, this.#confirmed.lines[0]?.text)) return 'reserved';
     return undefined;
   }
 

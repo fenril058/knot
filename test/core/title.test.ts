@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { titleLc, encodeTitleForUrl, decodeTitleSegment, isReservedTitle } from '../../src/core/title.ts';
+import { titleLc, encodeTitleForUrl, decodeTitleSegment, isReservedTitle, isReservedTitleChange } from '../../src/core/title.ts';
 
 void test('小文字化と空白のアンダースコア化', () => {
   assert.equal(titleLc('Foo Bar'), 'foo_bar');
@@ -26,7 +26,21 @@ void test('URL 上は空白がアンダースコアで見える', () => {
 });
 
 // /:project/new は新規ページの画面なので、照合して new になるタイトルは予約する（#436）。
-void test('照合して new になるタイトルだけを予約する', () => {
-  for (const title of ['new', 'New', 'NEW']) assert.equal(isReservedTitle(title), true, title);
-  for (const title of ['new_', 'new page', 'news', ' new', '']) assert.equal(isReservedTitle(title), false, title);
+// URL のパスの . と .. は、ブラウザが区切りとして畳む（%2E と書いても同じ）。/:project/. は /:project/ になり、
+// そのタイトルへのコミットの送り先も別の path になるので、. と .. も予約する。
+void test('照合して new になるタイトルと、. と .. を予約する', () => {
+  for (const title of ['new', 'New', 'NEW', '.', '..']) assert.equal(isReservedTitle(title), true, title);
+  for (const title of ['new_', 'new page', 'news', ' new', '', '...', 'a.', '.a', '. ']) {
+    assert.equal(isReservedTitle(title), false, title);
+  }
+});
+
+// 予約より前からある予約のタイトルのページは、照合して同じタイトルのままの書き換え（大文字小文字など）を止めない。
+void test('予約のタイトルへの書き換えは、照合して同じタイトルからのときだけ許す', () => {
+  assert.equal(isReservedTitleChange('new', undefined), true);
+  assert.equal(isReservedTitleChange('.', undefined), true);
+  assert.equal(isReservedTitleChange('New', 'Old'), true);
+  assert.equal(isReservedTitleChange('New', 'new'), false);
+  assert.equal(isReservedTitleChange('.', 'new'), true);
+  assert.equal(isReservedTitleChange('news', undefined), false);
 });

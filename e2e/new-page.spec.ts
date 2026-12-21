@@ -133,6 +133,47 @@ test('タイトル行が new の間は保存せず理由を出し、ほかのタ
   expect(await pageLines(page, project, 'News')).toEqual(['News', 'body']);
 });
 
+// URL のパスの . はブラウザが畳むので、そのタイトルへのコミットは別の path へ届き、再送が止まらなかった（#438）。
+test('タイトル行が . の間は保存せず理由を出し、ほかのタイトルにすると作る', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'new-page-dot');
+  const commits = countCommits(page);
+  await page.goto(`/${project}/new`);
+  await expect(page.locator('#editor-root .cm-content')).toBeFocused();
+
+  await page.keyboard.type('.');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('body');
+  await waitLongerThanAutosave(page);
+
+  await expect(page.locator('#save-status')).toHaveText('「.」はタイトルに使えません');
+  expect(commits.count()).toBe(0);
+
+  await page.keyboard.press('ControlOrMeta+Home');
+  await page.keyboard.press('End');
+  await page.keyboard.type('dot');
+
+  await expect(page.locator('#save-status')).toHaveText('保存済み');
+  await expect(page).toHaveURL(`/${project}/.dot`);
+  expect(await pageLines(page, project, '.dot')).toEqual(['.dot', 'body']);
+});
+
+// 止めた編集の回復記録を戻した直後も、エラーではなく止めた理由を出す（#438）。
+test('タイトル行が空のまま再読み込みすると、書いた本文を戻し、保存していない理由を出す', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'new-page-reload');
+  await page.goto(`/${project}/new`);
+  await expect(page.locator('#editor-root .cm-content')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('kept body');
+  await waitLongerThanAutosave(page);
+  await expect(page.locator('#save-status')).toHaveText('タイトルを書くと保存します');
+
+  await page.reload();
+
+  await expect(page.locator('#editor-root .cm-line')).toHaveText(['', 'kept body']);
+  await expect(page.locator('#save-status')).toHaveText('タイトルを書くと保存します');
+  expect(await pageTitles(page, project)).toEqual([]);
+});
+
 test('ページの無いタイトルの画面で、最初の保存の前にタイトル行を書き換えると、書き換えたタイトルで作る', async ({ page }, testInfo) => {
   const project = await createProject(page, testInfo, 'new-page-retitle');
   await page.goto(`/${project}/Draft_title`);
@@ -165,7 +206,7 @@ test('新規ページの画面で既にあるタイトルを書くと、先に�
   expect(await pageTitles(page, project)).toEqual(['Existing']);
 });
 
-test('リネームと複製で new を指定すると、送らずに理由を出す', async ({ page }, testInfo) => {
+test('リネームと複製で予約のタイトルを指定すると、送らずに理由を出す', async ({ page }, testInfo) => {
   const project = await createProject(page, testInfo, 'new-page-operation');
   await createPageIn(page, project, 'Source', ['body']);
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -177,16 +218,18 @@ test('リネームと複製で new を指定すると、送らずに理由を出
   });
 
   for (const operation of ['rename', 'duplicate'] as const) {
-    if (!await page.locator('#page-actions').evaluate((details: HTMLDetailsElement) => details.open)) {
-      await page.locator('#page-actions > summary').click();
+    for (const [title, shown] of [['New', 'new'], ['..', '..']] as const) {
+      if (!await page.locator('#page-actions').evaluate((details: HTMLDetailsElement) => details.open)) {
+        await page.locator('#page-actions > summary').click();
+      }
+      await page.locator(`#${operation}-button`).click();
+      await expect(page.locator(`#${operation}-dialog`)).toBeVisible();
+      await page.locator(`#${operation}-title`).fill(title);
+      await page.locator(`#${operation}-form button[type="submit"]`).click();
+      await expect(page.locator(`#${operation}-error`)).toHaveText(`「${shown}」はタイトルに使えません。別のタイトルを指定してください`);
+      await page.keyboard.press('Escape');
+      await expect(page.locator(`#${operation}-dialog`)).toBeHidden();
     }
-    await page.locator(`#${operation}-button`).click();
-    await expect(page.locator(`#${operation}-dialog`)).toBeVisible();
-    await page.locator(`#${operation}-title`).fill('New');
-    await page.locator(`#${operation}-form button[type="submit"]`).click();
-    await expect(page.locator(`#${operation}-error`)).toHaveText('「new」はタイトルに使えません。別のタイトルを指定してください');
-    await page.keyboard.press('Escape');
-    await expect(page.locator(`#${operation}-dialog`)).toBeHidden();
   }
   expect(writes).toEqual([]);
   expect(await pageTitles(page, project)).toEqual(['Source']);

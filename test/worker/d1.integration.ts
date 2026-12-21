@@ -1334,7 +1334,7 @@ void test('D1 rename and delete throw the same UnknownPageError for a page the p
   }
 });
 
-void test('D1 rejects writes whose title matches the reserved title new', async () => {
+void test('D1 rejects writes whose title matches a reserved title (new, ., ..)', async () => {
   const { server, db } = await testDatabase();
   try {
     await assertReservedTitleContract(await seedMutationProject(db), 'project-1', 'actor-1');
