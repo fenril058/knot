@@ -210,6 +210,11 @@ export class SyncEngine {
     this.#buffer = [...texts];
     this.#hasBufferChanged = true;
     this.#blockedDraft = false;
+    // 先にあるページは、ほかのタブで消されたりリネームされたりしうる。それは送るまで分からないので、タイトル行を
+    // ほかのタイトルにしたら忘れ、そのタイトルに戻したときにまた送って確かめる。
+    if (this.#existingTitle !== undefined && titleLc(texts[0] ?? '') !== titleLc(this.#existingTitle)) {
+      this.#existingTitle = undefined;
+    }
     if (this.#status === 'conflict') {
       this.#recordDirty = true;
       return [{ type: 'schedule' }];
@@ -435,8 +440,10 @@ export class SyncEngine {
     this.#retryPending = false;
     this.#recordDirty = false;
     this.#existingTitle = sentTitle;
-    if (this.blockingTitle !== undefined) return this.#holdReplacingRecord();
-    return this.#startCommit(diffLines(this.#confirmed.lines, this.#buffer, this.#makeId));
+    // 文書は変えないが、回復記録から戻すときはこの文書で表示を作る（先にあるページの行を混ぜない）。
+    const keep: SyncEffect = { type: 'replace-document', texts: [...this.#buffer] };
+    if (this.blockingTitle !== undefined) return [keep, ...this.#holdReplacingRecord()];
+    return [keep, ...this.#startCommit(diffLines(this.#confirmed.lines, this.#buffer, this.#makeId))];
   }
 
   #startCommit(ops: LineOp[]): SyncEffect[] {

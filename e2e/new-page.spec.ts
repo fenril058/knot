@@ -4,24 +4,31 @@ import { loginE2eAccount, replaceEditorDocument, startEditing } from './helpers.
 // Cosense の「+」と同じく、新規作成はタイトルを聞かずに新規ページの画面（/:project/new）を開き、空のタイトル行から
 // 書き始める。最初の保存で、その時点のタイトル行のタイトルのページを作り、URL をそのタイトルへ置き換える（#436）。
 
-async function createProject(page: Page, testInfo: { workerIndex: number; repeatEachIndex: number }, name: string): Promise<string> {
-  await loginE2eAccount(page, 'new-page-e2e');
+// login の回数制限（e2e/server.ts）にかからないよう、回復記録を扱うテストはアカウントを分ける。
+async function createProject(
+  page: Page,
+  testInfo: { workerIndex: number; repeatEachIndex: number },
+  name: string,
+  account = 'new-page-e2e',
+): Promise<string> {
+  await loginE2eAccount(page, account);
   const project = `${name}-${testInfo.workerIndex}-${testInfo.repeatEachIndex}`;
   const response = await page.request.post(`/api/knot/projects/${project}`, { headers: { 'X-Knot-Client': 'e2e' } });
   expect(response.ok()).toBe(true);
   return project;
 }
 
+// コミットの ID と行の ID はプロジェクトをまたいで一意なので、プロジェクトの名前を含める。
 async function createPageIn(page: Page, project: string, title: string, body: string[]): Promise<void> {
   const ops = [title, ...body].map((text, index) => ({
     type: 'insert' as const,
-    id: `${title}-${index}`,
-    after: index === 0 ? '_head' : `${title}-${index - 1}`,
+    id: `${project}/${title}-${index}`,
+    after: index === 0 ? '_head' : `${project}/${title}-${index - 1}`,
     text,
   }));
   const response = await page.request.post(`/api/knot/pages/${project}/${encodeURIComponent(title)}/commits`, {
     headers: { 'X-Knot-Client': 'e2e' },
-    data: { commitId: `${title}-create`, baseVersion: 0, ops },
+    data: { commitId: `${project}/${title}-create`, baseVersion: 0, ops },
   });
   expect(response.ok()).toBe(true);
 }
@@ -159,7 +166,7 @@ test('タイトル行が . の間は保存せず理由を出し、ほかのタ�
 
 // 止めた編集の回復記録を戻した直後も、エラーではなく止めた理由を出す（#438）。
 test('タイトル行が空のまま再読み込みすると、書いた本文を戻し、保存していない理由を出す', async ({ page }, testInfo) => {
-  const project = await createProject(page, testInfo, 'new-page-reload');
+  const project = await createProject(page, testInfo, 'new-page-reload', 'new-page-recovery-e2e');
   await page.goto(`/${project}/new`);
   await expect(page.locator('#editor-root .cm-content')).toBeFocused();
   await page.keyboard.press('Enter');
@@ -172,6 +179,53 @@ test('タイトル行が空のまま再読み込みすると、書いた本文�
   await expect(page.locator('#editor-root .cm-line')).toHaveText(['', 'kept body']);
   await expect(page.locator('#save-status')).toHaveText('タイトルを書くと保存します');
   expect(await pageTitles(page, project)).toEqual([]);
+});
+
+// 新規ページの画面で送ったページを作るコミットの回復記録を、応答の前に再読み込みして戻したとき。開いたタイトルは
+// 送ったタイトルではなく画面のタイトル（空）なので、先にあるページに合わせない（#438 のレビュー）。
+// 新規ページの画面は開くとすぐに編集を始めるので、回復記録は開く前に、同じ origin のほかの画面で置く。
+async function restoreUnansweredCreation(page: Page, project: string, draftTexts?: string[]): Promise<void> {
+  await page.goto(`/${project}`);
+  await page.evaluate(({ key, record }) => localStorage.setItem(key, JSON.stringify(record)), {
+    key: `knot:pending:${project}/title:/editor:unanswered`,
+    record: {
+      commitId: `${project}/unanswered-create`,
+      baseVersion: 0,
+      ops: [
+        { type: 'insert', id: `${project}/unanswered-title`, after: '_head', text: 'Java' },
+        { type: 'insert', id: `${project}/unanswered-body`, after: `${project}/unanswered-title`, text: 'mine' },
+      ],
+      baseLines: [],
+      title: 'Java',
+      ...(draftTexts === undefined ? {} : { draftTexts }),
+    },
+  });
+  await page.goto(`/${project}/new`);
+  await expect(page.locator('#recovery-dialog')).toBeVisible();
+  await page.locator('#recovery-records button').first().click();
+}
+
+test('ページを作る保存を、応答の前に再読み込みして戻しても、既にあるページに合わせず止める', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'new-page-restore-exists', 'new-page-recovery-e2e');
+  await createPageIn(page, project, 'Java', ['remote']);
+
+  await restoreUnansweredCreation(page, project);
+
+  await expect(page.locator('#save-status')).toHaveText('「Java」というページは既にあります');
+  await expect(page.locator('#editor-root .cm-line')).toHaveText(['Java', 'mine']);
+  expect(await pageLines(page, project, 'Java')).toEqual(['Java', 'remote']);
+});
+
+test('ページを作る保存の送信中にタイトルを書き換えて再読み込みすると、書き換えたタイトルで作り、先にあるページの行を混ぜない', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'new-page-restore-renamed', 'new-page-recovery-e2e');
+  await createPageIn(page, project, 'Java', ['remote']);
+
+  await restoreUnansweredCreation(page, project, ['JavaScript', 'mine']);
+
+  await expect(page.locator('#save-status')).toHaveText('保存済み');
+  await expect(page.locator('#editor-root .cm-line')).toHaveText(['JavaScript', 'mine']);
+  expect(await pageLines(page, project, 'JavaScript')).toEqual(['JavaScript', 'mine']);
+  expect(await pageLines(page, project, 'Java')).toEqual(['Java', 'remote']);
 });
 
 test('ページの無いタイトルの画面で、最初の保存の前にタイトル行を書き換えると、書き換えたタイトルで作る', async ({ page }, testInfo) => {
@@ -219,13 +273,14 @@ test('新規ページの画面で既にあるタイトルを書くと、保存�
 // 送信中のコミットの回復記録を再読み込みで戻したとき、その後にほかの編集が入っていても、予約のタイトルのために
 // 止めている手元の編集を捨てない（#438 のレビュー）。
 test('予約のタイトルのために止めた編集は、再送の後にほかの編集が入っていても、戻したときに捨てない', async ({ page }, testInfo) => {
-  const project = await createProject(page, testInfo, 'new-page-restore-held');
+  const project = await createProject(page, testInfo, 'new-page-restore-held', 'new-page-recovery-e2e');
   await createPageIn(page, project, 'Held', ['body']);
   const created = await (await page.request.get(`/api/pages/${project}/Held`)).json();
   const baseLines = created.lines.map((line: Record<string, unknown>) => ({ ...line, updatedVersion: created.version }));
   // 手元から送ったコミット（応答は届かなかった）と、その後のほかの人の編集を、サーバに先に入れておく。
-  const sent = { commitId: 'held-sent', baseVersion: created.version, ops: [{ type: 'update', id: 'Held-1', text: 'sent' }] };
-  for (const commit of [sent, { commitId: 'held-remote', baseVersion: created.version + 1, ops: [{ type: 'update', id: 'Held-1', text: 'remote' }] }]) {
+  const body = `${project}/Held-1`;
+  const sent = { commitId: `${project}/held-sent`, baseVersion: created.version, ops: [{ type: 'update', id: body, text: 'sent' }] };
+  for (const commit of [sent, { commitId: `${project}/held-remote`, baseVersion: created.version + 1, ops: [{ type: 'update', id: body, text: 'remote' }] }]) {
     const response = await page.request.post(`/api/knot/pages/${project}/Held/commits`, { headers: { 'X-Knot-Client': 'e2e' }, data: commit });
     expect(response.ok()).toBe(true);
   }

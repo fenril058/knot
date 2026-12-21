@@ -116,7 +116,8 @@ void test('書いたタイトルのページが既にあると、そのページ
   sync.flush();
   const effects = sync.ackConflict(existingPage('Java'));
   assert.equal(effect(effects, 'send'), undefined);
-  assert.equal(effect(effects, 'replace-document'), undefined);
+  // 回復記録から戻すときは、この文書で表示を作る。先にあるページの行を混ぜない。
+  assert.deepEqual(effect(effects, 'replace-document')?.texts, ['Java', 'body']);
   assert.deepEqual(effect(effects, 'persist')?.record, {
     kind: 'unsaved-draft', confirmed: { version: 0, lines: [] }, title: '', texts: ['Java', 'body'], existingTitle: 'Java',
   });
@@ -164,6 +165,22 @@ void test('送ったタイトルと違うタイトルのページとの 409 で�
   assert.equal(effect(sync.ackConflict(existingPage('E')), 'send'), undefined);
   assert.equal(sync.blockingTitle, 'exists');
   assert.equal(sync.status, 'dirty');
+});
+
+// 先にあるページがほかのタブで消されたりリネームされたりすると、同じタイトルで作れるようになる。それは送るまで
+// 分からないので、タイトル行をほかのタイトルにしたら、既にあると分かったタイトルを忘れ、戻したときにまた送る。
+void test('タイトル行をほかのタイトルにしてから戻すと、既にあると分かったタイトルへもう一度送る', () => {
+  const sync = newPageEngine('');
+  sync.bufferChanged(['Java', 'body']);
+  sync.flush();
+  sync.ackConflict(existingPage('Java'));
+  assert.equal(sync.blockingTitle, 'exists');
+
+  sync.bufferChanged(['', 'body']);
+  assert.equal(sync.blockingTitle, 'empty');
+  sync.bufferChanged(['Java', 'body']);
+  assert.equal(sync.blockingTitle, undefined);
+  assert.equal(effect(sync.flush(), 'send')?.title, 'Java');
 });
 
 void test('既にあるタイトルのために止めた回復記録を戻すと、止めた理由を出す', () => {

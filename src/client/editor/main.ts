@@ -533,7 +533,10 @@ function expectedTexts(record: PendingRecord): string[] {
 }
 
 async function restorePending(record: EditorRecord): Promise<Recovery | null> {
-  const currentTitle = record.pageId !== undefined && record.pageId === initialPageId ? title : record.title;
+  // ページを作る前の記録（pageId が無い）は、開いた画面のタイトルで戻す。ページを作るコミットの記録のタイトルは
+  // 送ったタイトル（タイトル行）で、開いたタイトルとは限らない。それを開いたタイトルとすると、先にあるページとの
+  // 409 で、開いたタイトルのページが先に作られた（#381）と取り違えて合わせてしまう（#438 のレビュー）。
+  const currentTitle = record.pageId === undefined || record.pageId === initialPageId ? title : record.title;
   if (record.kind === 'conflict-draft') {
     const locatedRecord = { ...record, title: currentTitle };
     const restored = new SyncEngine({
