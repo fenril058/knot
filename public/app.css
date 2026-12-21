@@ -402,9 +402,7 @@ span.telomere { cursor: auto; }
 #editor-root strong.level-4, #editor-root .cm-sb-level-4 { font-size: 1.73em; line-height: 42px; }
 #editor-root strong.level-5, #editor-root .cm-sb-level-5 { font-size: 2.07em; line-height: 49px; }
 .error { color: #c0392b; }
-.create-project { border: 1px solid #ddd; border-radius: 6px; max-width: 28rem; padding: 1rem; }
-.create-project h2 { margin-top: 0; }
-.create-project form { display: grid; gap: 0.75rem; }
+.create-project { border: 1px solid #ddd; border-radius: 6px; box-sizing: border-box; display: grid; gap: 0.75rem; max-width: 28rem; padding: 1rem; }
 .create-project input { box-sizing: border-box; font-size: 1rem; min-height: 2.75rem; padding: 0.5rem; width: 100%; }
 .create-project p { margin: 0; }
 .settings form { display: grid; gap: 0.5rem; max-width: 36rem; }

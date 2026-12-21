@@ -25,6 +25,7 @@ const now = Math.floor(Date.now() / 1000);
 const accountNames = [
   'e2e',
   'project-e2e',
+  'project-mobile-e2e',
   'recovery-e2e',
   'conflict-e2e',
   'direct-edit-e2e',
