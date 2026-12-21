@@ -439,7 +439,9 @@ export class SyncEngine {
     this.#inflight = null;
     this.#retryPending = false;
     this.#recordDirty = false;
-    this.#existingTitle = sentTitle;
+    // 送信中にタイトル行をほかのタイトルにしていたら覚えない（bufferChanged で忘れるのと同じ）。覚えると、そのタイトルに
+    // 戻したときに、先にあるページが消されていても送らない。
+    this.#existingTitle = titleLc(this.#buffer[0] ?? '') === titleLc(sentTitle) ? sentTitle : undefined;
     // 文書は変えないが、回復記録から戻すときはこの文書で表示を作る（先にあるページの行を混ぜない）。
     const keep: SyncEffect = { type: 'replace-document', texts: [...this.#buffer] };
     if (this.blockingTitle !== undefined) return [keep, ...this.#holdReplacingRecord()];

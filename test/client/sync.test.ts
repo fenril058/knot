@@ -183,6 +183,19 @@ void test('タイトル行をほかのタイトルにしてから戻すと、既
   assert.equal(effect(sync.flush(), 'send')?.title, 'Java');
 });
 
+void test('409 を受ける前にタイトル行をほかのタイトルにしていたら、既にあると分かったタイトルを覚えない', () => {
+  const sync = newPageEngine('');
+  sync.bufferChanged(['Java', 'mine']);
+  sync.flush();
+  sync.bufferChanged(['', 'mine']);
+  sync.ackConflict(existingPage('Java'));
+  assert.equal(sync.blockingTitle, 'empty');
+
+  sync.bufferChanged(['Java', 'mine']);
+  assert.equal(sync.blockingTitle, undefined);
+  assert.equal(effect(sync.flush(), 'send')?.title, 'Java');
+});
+
 void test('既にあるタイトルのために止めた回復記録を戻すと、止めた理由を出す', () => {
   const sync = new SyncEngine({
     snapshot: { version: 0, lines: [] },
