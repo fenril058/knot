@@ -43,7 +43,8 @@ direnv exec . node src/cli/main.ts serve --data ./data
 ログイン後のプロジェクト一覧で名前を入力し、「プロジェクトを作成」を押す。
 
 Cosense のエクスポート JSON がある場合は、`knot import --data ./data --project notes <file.json>` でプロジェクトごと作成できる。
-プロジェクト名には、予約語 `api`、`login`、`files`、`assets` を除き、64文字以内の半角英小文字、数字、ハイフンを使用する。
+プロジェクト名には、2〜48文字の半角英小文字、数字、ハイフンを使用し、先頭と末尾は英小文字か数字にする。
+予約語 `api`、`login`、`files`、`assets`、`settings`、`new`、`projects` は使用できない。
 本文中の `https://scrapbox.io/files/…` 画像は取得して `data/files/` に保存し、本文を knot の `/files/…` URL に書き換える。
 画像取得は 10 秒で打ち切り、`maxUploadBytes` を超える応答と画像以外の応答を拒否する。
 Cosense の添付配信に使われる `storage.googleapis.com/scrapbox-file-distribute/` への 1 回のリダイレクトだけを許可し、それ以外のリダイレクトは拒否する。

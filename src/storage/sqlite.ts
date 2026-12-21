@@ -12,6 +12,7 @@ import {
 } from '../application/pageMutations.ts';
 import type { Line, LineOp } from '../core/ops.ts';
 import { ulid } from '../core/id.ts';
+import { projectNameError } from '../core/projectName.ts';
 import type { SearchQuery } from '../core/searchQuery.ts';
 import {
   StorageError,
@@ -50,9 +51,6 @@ import {
   type Visit,
 } from './types.ts';
 
-const PROJECT_NAME_RE = /^[a-z0-9-]+$/;
-const MAX_PROJECT_NAME_LENGTH = 64;
-const RESERVED_PROJECT_NAMES = new Set(['api', 'login', 'files', 'assets', 'settings']);
 const SQLITE_CONSTRAINT_UNIQUE = 2067;
 
 type AccountRow = {
@@ -170,15 +168,10 @@ export class SqliteStorage implements Storage {
   }
 
   async createProject(name: string, now: number): Promise<CreateProjectResult> {
-    if (!PROJECT_NAME_RE.test(name) || RESERVED_PROJECT_NAMES.has(name)) {
-      throw new StorageError(`invalid project name: ${name}`);
-    }
+    if (projectNameError(name) !== null) throw new StorageError(`invalid project name: ${name}`);
     return this.#tx(() => {
       const existing = this.#getProjectRow(name);
       if (existing) return { kind: 'existing', project: existing };
-      if (name.length > MAX_PROJECT_NAME_LENGTH) {
-        throw new StorageError(`invalid project name: ${name}`);
-      }
       const id = ulid(now * 1000);
       this.#db
         .prepare('INSERT INTO projects (id, name, display_name, created, updated) VALUES (?, ?, ?, ?, ?)')

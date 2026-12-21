@@ -427,6 +427,33 @@ void test('documented smoke cleanup removes a project and its dependent rows', a
   }
 });
 
+// The project name rules match Cosense and apply to existing rows as well (#437).
+void test('D1 project creation rejects names outside the rules even when the row exists', async () => {
+  const { server, db } = await testDatabase();
+  try {
+    const storage = new D1Storage(db);
+    for (const name of ['ab', 'my-wiki', 'a'.repeat(48)]) {
+      assert.equal((await storage.createProject(name, 100)).kind, 'created', name);
+    }
+    for (const name of ['a', 'a'.repeat(49), '-wiki', 'wiki-', 'new', 'projects']) {
+      await assert.rejects(storage.createProject(name, 100), StorageError, name);
+    }
+
+    const legacyNames = ['a'.repeat(65), '-legacy', 'new'];
+    for (const [index, name] of legacyNames.entries()) {
+      await db.prepare('INSERT INTO projects (id, name, display_name, created, updated) VALUES (?, ?, ?, ?, ?)')
+        .bind(`legacy-${index}`, name, name, 100, 100).run();
+    }
+    for (const name of legacyNames) {
+      await assert.rejects(storage.createProject(name, 200), StorageError, name);
+      await assert.rejects(storage.ensureProject(name, 200), StorageError, name);
+      assert.notEqual(await storage.getProject(name), null, name);
+    }
+  } finally {
+    await server.close();
+  }
+});
+
 void test('D1 page commit creates a page and preserves derived data', async () => {
   const { server, db } = await testDatabase();
   try {

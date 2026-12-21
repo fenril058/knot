@@ -1,4 +1,5 @@
 import { ulid } from '../core/id.ts';
+import { projectNameError } from '../core/projectName.ts';
 import { derivePageData } from '../application/pageDerivedData.ts';
 import {
   commitPageGuarded,
@@ -63,9 +64,6 @@ export interface D1Binding {
   batch<T = unknown>(statements: D1Statement[]): Promise<QueryResult<T>[]>;
 }
 
-const PROJECT_NAME_RE = /^[a-z0-9-]+$/;
-const MAX_PROJECT_NAME_LENGTH = 64;
-const RESERVED_PROJECT_NAMES = new Set(['api', 'login', 'files', 'assets', 'settings']);
 const MAX_D1_VALUE_BYTES = 2_000_000;
 // The payload shares a table row with guard metadata, so leave room below D1's row-size limit.
 const MAX_D1_MUTATION_PAYLOAD_BYTES = MAX_D1_VALUE_BYTES - 4_096;
@@ -189,12 +187,9 @@ export class D1Storage implements Storage {
   }
 
   async createProject(name: string, now: number): Promise<CreateProjectResult> {
-    if (!PROJECT_NAME_RE.test(name) || RESERVED_PROJECT_NAMES.has(name)) {
-      throw new StorageError(`invalid project name: ${name}`);
-    }
+    if (projectNameError(name) !== null) throw new StorageError(`invalid project name: ${name}`);
     const existing = await this.getProject(name);
     if (existing !== null) return { kind: 'existing', project: existing };
-    if (name.length > MAX_PROJECT_NAME_LENGTH) throw new StorageError(`invalid project name: ${name}`);
     const id = ulid(now * 1000);
     const result = await this.#db.prepare(
       'INSERT OR IGNORE INTO projects (id, name, display_name, created, updated) VALUES (?, ?, ?, ?, ?)',

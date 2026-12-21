@@ -32,7 +32,8 @@ test('プロジェクト一覧から keyboard で作成し、入力エラーと�
   for (const [projectName, message] of [
     ['bad_NAME!', '小文字の英数字とハイフン'],
     ['api', '予約済みの名前'],
-    ['a'.repeat(65), '小文字の英数字とハイフン'],
+    ['a'.repeat(49), '2〜48文字'],
+    ['wiki-', '先頭と末尾を英数字'],
     ['..', '小文字の英数字とハイフン'],
     ['browser-created', 'すでに存在します'],
   ] as const) {

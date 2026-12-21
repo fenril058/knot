@@ -20,6 +20,8 @@ void test('GET /: 認証済みユーザーにプロジェクト一覧とリン�
   assert.match(body, /<form[^>]*id="create-project-form"/);
   assert.match(body, /<input[^>]*id="create-project-name"[^>]*required/);
   assert.match(body, /<p[^>]*id="create-project-error"[^>]*role="alert"[^>]*hidden/);
+  // 規則は Cosense に揃えた（#437）。
+  assert.match(body, /<p id="create-project-help">2〜48文字の小文字の英数字とハイフンを使用できます。先頭と末尾は英数字にしてください。<\/p>/);
   assert.match(body, /<script type="module" src="\/assets\/build\/project-index\.js"><\/script>/);
   assert.doesNotMatch(body, /<script>|<style|\son[a-z]+=/i);
 });
