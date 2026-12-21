@@ -355,19 +355,25 @@ function statusBar(title: string): Html {
   return html`<div class="status-bar" aria-hidden="true"><div class="status-page-title" hidden>${title}</div></div>`;
 }
 
-// ページの無いタイトルの画面（#289）。Cosense と同じく、タイトルの行だけの紙面を不透明度を下げて描き、その下に、
-// このタイトルへリンクしているページを関連ページとして描く。ページのあるときと同じく、タイトルの行を押すか
-// ctrl(cmd) + e で編集を始め、字を書いたときにページができる。テロメアは未読の太さで描くが、行がまだ無いので押せない。
-export function emptyPageView(
+type NotPersistentPage = {
+  title: string;
+  documentTitle: string;
+  // 新規ページの画面（#436）。エディタは、読み込むとタイトル行で編集を始める。
+  newPage: boolean;
+  related: Html | null;
+};
+
+// まだページの無い紙面。Cosense と同じく、タイトルの行だけの紙面を不透明度を下げて描く。ページのあるときと同じく、
+// 字を書いたときにページができる。テロメアは未読の太さで描くが、行がまだ無いので押せない。
+function notPersistentPageView(
   project: Project,
-  title: string,
-  related: RelatedPages,
+  page: NotPersistentPage,
   userName: string,
   styleNonce: string,
   renderConfig: RenderConfig,
   knownPages: readonly KnownPage[],
 ): Html {
-  return layout(`${title} - ${project.displayName}`, html`
+  return layout(`${page.documentTitle} - ${project.displayName}`, html`
 ${pageNav(project.name, projectLink(project))}
 <main>
 <div class="page-column">
@@ -380,28 +386,61 @@ ${recoveryDialog()}
   id="editor-root"
   class="page-body"
   data-project="${project.name}"
-  data-title="${title}"
+  data-title="${page.title}"
   data-user-name="${userName}"
   data-last-seen-version="0"
   data-csp-nonce="${styleNonce}"
   data-allowed-image-hosts="${JSON.stringify(renderConfig.allowedImageHosts)}"
   data-allowed-media-hosts="${JSON.stringify(renderConfig.allowedMediaHosts)}"
-  data-known-pages="${JSON.stringify(knownPages)}"
+  data-known-pages="${JSON.stringify(knownPages)}"${page.newPage ? html`
+  data-new-page="true"` : ''}
 ><div class="line-row" id="Lnew-title">
 <span class="telomere unread w-10" aria-hidden="true"></span>
-<h1 class="line-title">${title}</h1>
+<h1 class="line-title">${page.title}</h1>
 </div></div>
 </div>
-${relatedSection({ title, lines: [] }, related, project.name, renderConfig.allowedImageHosts, knownPages)}
+${page.related ?? ''}
 </div>
 </div>
 </main>
-${statusBar(title)}
-<script type="module" src="/assets/build/related-pages.js"></script>
-<script type="module" src="/assets/build/editor.js"></script>
+${statusBar(page.title)}
+${page.related === null ? '' : html`<script type="module" src="/assets/build/related-pages.js"></script>
+`}<script type="module" src="/assets/build/editor.js"></script>
 <script type="module" src="/assets/build/search.js"></script>
 <script type="module" src="/assets/build/status-bar.js"></script>
 <script type="module" src="/assets/build/image-modal.js"></script>`,
+  );
+}
+
+// ページの無いタイトルの画面（#289）。紙面の下に、このタイトルへリンクしているページを関連ページとして描く。
+// タイトルの行を押すか ctrl(cmd) + e で編集を始める。
+export function emptyPageView(
+  project: Project,
+  title: string,
+  related: RelatedPages,
+  userName: string,
+  styleNonce: string,
+  renderConfig: RenderConfig,
+  knownPages: readonly KnownPage[],
+): Html {
+  const relatedPages = relatedSection({ title, lines: [] }, related, project.name, renderConfig.allowedImageHosts, knownPages);
+  return notPersistentPageView(
+    project, { title, documentTitle: title, newPage: false, related: relatedPages }, userName, styleNonce, renderConfig, knownPages,
+  );
+}
+
+// 新規ページの画面（/:project/new、#436）。Cosense の「+」と同じく、タイトルを聞かずに空のタイトル行から書き始め、
+// 最初の保存で、その時点のタイトル行のタイトルのページを作る。文書のタイトルは Cosense と同じく new にする。
+// まだタイトルが無いので、関連ページは描かない。
+export function newPageView(
+  project: Project,
+  userName: string,
+  styleNonce: string,
+  renderConfig: RenderConfig,
+  knownPages: readonly KnownPage[],
+): Html {
+  return notPersistentPageView(
+    project, { title: '', documentTitle: 'new', newPage: true, related: null }, userName, styleNonce, renderConfig, knownPages,
   );
 }
 

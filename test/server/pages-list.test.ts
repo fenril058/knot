@@ -9,7 +9,7 @@ void test('GET /:project: ピン留めが先頭、以降は更新順、カード
   const cookie = await loginAs(s);
   const project = await s.storage.ensureProject('proj', s.clock.t);
   const pinnedPageId = await seedPage(s.storage, project.id, 'Old', ['first line'], s.clock.t);
-  await seedPage(s.storage, project.id, 'New', ['other line'], s.clock.t + 10);
+  await seedPage(s.storage, project.id, 'Newer', ['other line'], s.clock.t + 10);
   await s.storage.setPinned(pinnedPageId, pinValue(s.clock.t));
 
   const res = await s.request('/proj', {}, cookie);
@@ -17,7 +17,7 @@ void test('GET /:project: ピン留めが先頭、以降は更新順、カード
   assert.equal(res.status, 200);
   const body = await res.text();
   const oldIndex = body.indexOf('Old');
-  const newIndex = body.indexOf('New');
+  const newIndex = body.indexOf('Newer');
   assert.ok(oldIndex >= 0 && newIndex > oldIndex);
   assert.match(body, /first line/);
   assert.match(body, /<ul class="card-grid" role="list">/);
@@ -155,7 +155,8 @@ void test('一覧ページの検索欄は上部のバーにあり、全文検索
   assert.doesNotMatch(body, /<script>/);
 });
 
-void test('一覧ページに新規作成ボタンとタイトル入力 dialog が含まれる', async () => {
+// 新規作成はタイトルを聞かず、Cosense の「+」と同じく新規ページの画面（/:project/new）へ移る（#436）。
+void test('一覧ページの新規作成は、タイトルを聞く dialog を出さずに新規ページの画面へのリンクにする', async () => {
   const s = await makeServer();
   const cookie = await loginAs(s);
   await s.storage.ensureProject('proj', s.clock.t);
@@ -163,13 +164,12 @@ void test('一覧ページに新規作成ボタンとタイトル入力 dialog �
   const res = await s.request('/proj', {}, cookie);
   const body = await res.text();
 
-  assert.match(body, /<button[^>]*id="create-page-button"[^>]*>新規作成<\/button>/);
   // 見出しは画面に出さず、新規作成は札の上の toolbar に置き、ページ数を右下に出す（#253）。
   assert.match(body, /<h1 class="visually-hidden">proj<\/h1>/);
-  assert.match(body, /<div id="page-list-root" class="page-list-toolbar" data-project="proj">\n<button type="button" id="create-page-button" class="tool-button">新規作成<\/button>/);
+  assert.match(body, /<div id="page-list-root" class="page-list-toolbar" data-project="proj">\n<a id="create-page-button" class="tool-button" href="\/proj\/new">新規作成<\/a>/);
   assert.match(body, /<div class="page-list-status">0 pages<\/div>/);
-  assert.match(body, /<dialog[^>]*id="create-page-dialog"/);
-  assert.match(body, /<input[^>]*id="create-page-title"[^>]*required/);
+  assert.doesNotMatch(body, /<dialog/);
+  assert.doesNotMatch(body, /create-page-title/);
   assert.doesNotMatch(body, /\son[a-z]+\s*=/i);
 });
 

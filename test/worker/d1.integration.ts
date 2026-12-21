@@ -18,6 +18,7 @@ import { makeStorage } from '../helpers/storage.ts';
 import { assertRenameConflictContract } from '../helpers/renameContract.ts';
 import { assertUnknownPageContract } from '../helpers/unknownPageContract.ts';
 import { assertIconReferenceContract } from '../helpers/iconReferenceContract.ts';
+import { assertReservedTitleContract } from '../helpers/reservedTitleContract.ts';
 
 const access = {
   issuer: 'https://knot-test.cloudflareaccess.com',
@@ -904,20 +905,20 @@ void test('D1 rename updates the target and every backlink atomically', async ()
     });
 
     assert.deepEqual(await storage.renamePage({
-      projectId: 'project-1', pageId: 'target', baseVersion: 1, newTitle: 'New',
+      projectId: 'project-1', pageId: 'target', baseVersion: 1, newTitle: 'Neo',
       rewriteLinks: true, actorId: 'actor-1', now: 200,
     }), {
       kind: 'applied',
       version: 2,
       rewritten: [{ pageId: 'source', title: 'Source', version: 2 }],
     });
-    assert.equal((await storage.getPageById('target'))?.title, 'New');
+    assert.equal((await storage.getPageById('target'))?.title, 'Neo');
     assert.deepEqual((await storage.getPageById('source'))?.lines.map((line) => line.text), [
       'Source',
-      'see [New]',
+      'see [Neo]',
     ]);
     assert.equal(await tableCount(db, 'links', 'WHERE target_title_lc = ?', 'old'), 0);
-    assert.equal(await tableCount(db, 'links', 'WHERE target_title_lc = ?', 'new'), 1);
+    assert.equal(await tableCount(db, 'links', 'WHERE target_title_lc = ?', 'neo'), 1);
   } finally {
     await server.close();
   }
@@ -957,7 +958,7 @@ void test('D1 commit, delete, and rename advance the project page mutation revis
     });
     assert.equal(await revision(), 3);
     await storage.renamePage({
-      projectId: 'project-1', pageId: 'target', baseVersion: 1, newTitle: 'New',
+      projectId: 'project-1', pageId: 'target', baseVersion: 1, newTitle: 'Neo',
       rewriteLinks: false, actorId: 'actor-1', now: 200,
     });
     assert.equal(await revision(), 4);
@@ -987,11 +988,11 @@ void test('D1 rename without backlink rewriting does not inspect the project rev
     };
 
     assert.deepEqual(await new D1Storage(measuredDb).renamePage({
-      projectId: 'project-1', pageId: 'target', baseVersion: 1, newTitle: 'New',
+      projectId: 'project-1', pageId: 'target', baseVersion: 1, newTitle: 'Neo',
       rewriteLinks: false, actorId: 'actor-1', now: 200,
     }), { kind: 'applied', version: 2, rewritten: [] });
     assert.equal(revisionReads, 0);
-    assert.equal((await storage.getPageById('target'))?.title, 'New');
+    assert.equal((await storage.getPageById('target'))?.title, 'Neo');
   } finally {
     await server.close();
   }
@@ -1028,16 +1029,16 @@ void test('D1 rename confirms every commit after the batch response is lost', as
     };
 
     assert.deepEqual(await new D1Storage(responseLossDb).renamePage({
-      projectId: 'project-1', pageId: 'target', baseVersion: 1, newTitle: 'New',
+      projectId: 'project-1', pageId: 'target', baseVersion: 1, newTitle: 'Neo',
       rewriteLinks: true, actorId: 'actor-1', now: 200,
     }), {
       kind: 'applied',
       version: 2,
       rewritten: [{ pageId: 'source', title: 'Source', version: 2 }],
     });
-    assert.equal((await storage.getPageById('target'))?.title, 'New');
+    assert.equal((await storage.getPageById('target'))?.title, 'Neo');
     assert.equal((await storage.getPageById('target'))?.version, 2);
-    assert.equal((await storage.getPageById('source'))?.lines[1]?.text, 'see [New]');
+    assert.equal((await storage.getPageById('source'))?.lines[1]?.text, 'see [Neo]');
     assert.equal((await storage.getPageById('source'))?.version, 2);
     assert.equal(await tableCount(db, 'commits'), 4);
   } finally {
@@ -1093,20 +1094,20 @@ void test('D1 rename retries when a new backlink is committed after its snapshot
     };
 
     const result = await new D1Storage(overlappingDb).renamePage({
-      projectId: 'project-1', pageId: 'target', baseVersion: 1, newTitle: 'New',
+      projectId: 'project-1', pageId: 'target', baseVersion: 1, newTitle: 'Neo',
       rewriteLinks: true, actorId: 'actor-1', now: 200,
     });
     assert.equal(result.kind, 'applied');
     assert.deepEqual((await storage.getPageById('source'))?.lines.map((line) => line.text), [
       'Source',
-      'first [New]',
+      'first [Neo]',
     ]);
     assert.deepEqual((await storage.getPageById('late-source'))?.lines.map((line) => line.text), [
       'Late',
-      'late [New]',
+      'late [Neo]',
     ]);
     assert.equal(await tableCount(db, 'links', 'WHERE target_title_lc = ?', 'old'), 0);
-    assert.equal(await tableCount(db, 'links', 'WHERE target_title_lc = ?', 'new'), 2);
+    assert.equal(await tableCount(db, 'links', 'WHERE target_title_lc = ?', 'neo'), 2);
     assert.equal(await tableCount(db, 'commits'), 6);
   } finally {
     await server.close();
@@ -1158,12 +1159,12 @@ void test('D1 rename does not overwrite a backlink page changed after its snapsh
     };
 
     assert.equal((await new D1Storage(overlappingDb).renamePage({
-      projectId: 'project-1', pageId: 'target', baseVersion: 1, newTitle: 'New',
+      projectId: 'project-1', pageId: 'target', baseVersion: 1, newTitle: 'Neo',
       rewriteLinks: true, actorId: 'actor-1', now: 200,
     })).kind, 'applied');
     const source = await storage.getPageById('source');
     assert.equal(source?.version, 3);
-    assert.deepEqual(source?.lines.map((line) => line.text), ['Source', 'latest [New]']);
+    assert.deepEqual(source?.lines.map((line) => line.text), ['Source', 'latest [Neo]']);
     assert.equal((await storage.search('project-1', parseSearchQuery('latest')))[0]?.pageId, 'source');
     assert.equal((await storage.search('project-1', parseSearchQuery('before'))).length, 0);
     assert.equal(await tableCount(db, 'commits', 'WHERE page_id = ?', 'source'), 3);
@@ -1213,13 +1214,13 @@ void test('D1 rename does not overwrite pinned state changed after its backlink 
     };
 
     assert.equal((await new D1Storage(overlappingDb).renamePage({
-      projectId: 'project-1', pageId: 'target', baseVersion: 1, newTitle: 'New',
+      projectId: 'project-1', pageId: 'target', baseVersion: 1, newTitle: 'Neo',
       rewriteLinks: true, actorId: 'actor-1', now: 200,
     })).kind, 'applied');
     const source = await storage.getPageById('source');
     assert.equal(source?.pinned, pinValue(1_700_000_000));
     assert.equal(source?.version, 2);
-    assert.equal(source?.lines[1]?.text, 'see [New]');
+    assert.equal(source?.lines[1]?.text, 'see [Neo]');
   } finally {
     await server.close();
   }
@@ -1270,7 +1271,7 @@ void test('D1 rename rolls back the target and every backlink on an intermediate
     };
 
     await assert.rejects(new D1Storage(failingDb).renamePage({
-      projectId: 'project-1', pageId: 'target', baseVersion: 1, newTitle: 'New',
+      projectId: 'project-1', pageId: 'target', baseVersion: 1, newTitle: 'Neo',
       rewriteLinks: true, actorId: 'actor-1', now: 200,
     }), StorageError);
     assert.equal((await storage.getPageById('target'))?.title, 'Old');
@@ -1282,7 +1283,7 @@ void test('D1 rename rolls back the target and every backlink on an intermediate
     assert.equal((await storage.getPageById('source'))?.version, 1);
     assert.equal(await tableCount(db, 'commits'), 2);
     assert.equal(await tableCount(db, 'links', 'WHERE target_title_lc = ?', 'old'), 1);
-    assert.equal(await tableCount(db, 'links', 'WHERE target_title_lc = ?', 'new'), 0);
+    assert.equal(await tableCount(db, 'links', 'WHERE target_title_lc = ?', 'neo'), 0);
     assert.equal((await storage.search('project-1', parseSearchQuery('before'))).length, 1);
   } finally {
     await server.close();
@@ -1312,7 +1313,7 @@ void test('D1 rename surfaces an unexpected unique constraint failure without re
     };
 
     await assert.rejects(new D1Storage(failingDb).renamePage({
-      projectId: 'project-1', pageId: 'target', baseVersion: 1, newTitle: 'New',
+      projectId: 'project-1', pageId: 'target', baseVersion: 1, newTitle: 'Neo',
       rewriteLinks: true, actorId: 'actor-1', now: 200,
     }), /UNIQUE constraint failed/u);
     assert.equal(batchCalls, 1);
@@ -1328,6 +1329,15 @@ void test('D1 rename and delete throw the same UnknownPageError for a page the p
   const { server, db } = await testDatabase();
   try {
     await assertUnknownPageContract(await seedMutationProject(db), 'project-1', 'actor-1');
+  } finally {
+    await server.close();
+  }
+});
+
+void test('D1 rejects writes whose title matches a reserved title (new, ., ..)', async () => {
+  const { server, db } = await testDatabase();
+  try {
+    await assertReservedTitleContract(await seedMutationProject(db), 'project-1', 'actor-1');
   } finally {
     await server.close();
   }
@@ -1371,7 +1381,7 @@ void test('D1 rename query shape stays fixed as backlinks grow and remains withi
       }
       const measured = countQueries(db);
       assert.equal((await new D1Storage(measured.binding).renamePage({
-        projectId, pageId: `${projectId}-target`, baseVersion: 1, newTitle: 'New',
+        projectId, pageId: `${projectId}-target`, baseVersion: 1, newTitle: 'Neo',
         rewriteLinks: true, actorId: 'actor-1', now: 200,
       })).kind, 'applied');
       measurements.push(measured.measurements());
@@ -1429,7 +1439,7 @@ void test('D1 rename rejects an oversized atomic payload without partial mutatio
     };
 
     await assert.rejects(new D1Storage(preflightDb).renamePage({
-      projectId: 'project-1', pageId: 'target', baseVersion: 1, newTitle: 'New',
+      projectId: 'project-1', pageId: 'target', baseVersion: 1, newTitle: 'Neo',
       rewriteLinks: true, actorId: 'actor-1', now: 200,
     }), (error: unknown) => error instanceof BadCommitError
       && error.message === 'rename is too large for one atomic D1 mutation');
@@ -1437,7 +1447,7 @@ void test('D1 rename rejects an oversized atomic payload without partial mutatio
     assert.equal((await storage.getPageById('target'))?.version, 1);
     assert.equal(await tableCount(db, 'commits'), 6);
     assert.equal(await tableCount(db, 'links', 'WHERE target_title_lc = ?', 'old'), 5);
-    assert.equal(await tableCount(db, 'links', 'WHERE target_title_lc = ?', 'new'), 0);
+    assert.equal(await tableCount(db, 'links', 'WHERE target_title_lc = ?', 'neo'), 0);
   } finally {
     await server.close();
   }
@@ -1464,7 +1474,7 @@ void test('D1 rename rejects a payload within the reserved row-overhead margin b
     let caught: unknown;
     try {
       await new D1Storage(measured.binding).renamePage({
-        projectId: 'project-1', pageId: 'target', baseVersion: 1, newTitle: 'New',
+        projectId: 'project-1', pageId: 'target', baseVersion: 1, newTitle: 'Neo',
         rewriteLinks: true, actorId: 'actor-1', now: 200,
       });
     } catch (error) {

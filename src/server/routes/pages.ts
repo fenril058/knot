@@ -6,7 +6,7 @@ import { renderLines } from '../../render/render.ts';
 import type { ApplicationDeps } from '../application.ts';
 import { resolvePage, resolveProject, safeDecode, type ApiEnv } from '../http.ts';
 import { isPageSort, pageListPage } from '../views/pageList.ts';
-import { emptyPageView, linkedEmptyPages, pageViewPage, projectNotFoundPage } from '../views/pageView.ts';
+import { emptyPageView, linkedEmptyPages, newPageView, pageViewPage, projectNotFoundPage } from '../views/pageView.ts';
 import { projectIndexPage } from '../views/projectIndex.ts';
 import { searchResultsPage } from '../views/searchPage.ts';
 import { settingsPage } from '../views/settingsPage.ts';
@@ -79,6 +79,23 @@ export function registerPageRoutes(app: Hono<ApiEnv>, deps: ApplicationDeps): vo
     const titles = await deps.storage.listPageTitles(project.id);
     const chosen = titles[Math.floor(Math.random() * titles.length)];
     return c.redirect(chosen === undefined ? `/${encodeURIComponent(project.name)}` : pageHref(project.name, chosen.title), 302);
+  });
+
+  // 新規ページの画面（#436）。/:project/:title より先に置く。new はタイトルに予約しているので（core/title.ts）、
+  // ページの URL とは重ならない。
+  app.get('/:project/new', async (c) => {
+    const project = await resolveProject(deps.storage, c);
+    if (project === null) return c.html(projectNotFoundPage(c.req.param('project')), 404);
+    const actor = await deps.storage.getActorById(c.get('actorId'));
+    const styleNonce = nonce();
+    c.set('styleNonce', styleNonce);
+    const renderConfig = {
+      allowedImageHosts: deps.config.allowedImageHosts,
+      allowedMediaHosts: deps.config.allowedMediaHosts,
+    };
+    const titles = await deps.storage.listKnownPages(project.id);
+    const knownPagesList = titles.map(({ title, image }) => ({ title, image }));
+    return c.html(newPageView(project, actor?.name ?? '', styleNonce, renderConfig, knownPagesList));
   });
 
   app.get('/:project/:title/edit', (c) => {

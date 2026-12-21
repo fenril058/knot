@@ -70,7 +70,40 @@ void test('不在ページの正規 URL は同じ場所で作成を始める SSR
   assert.doesNotMatch(body, /edit-page-button/);
   assert.equal(dataAttribute(body, 'title'), 'New Page');
   assert.equal(dataAttribute(body, 'last-seen-version'), '0');
+  assert.doesNotMatch(body, /data-new-page/);
   assert.match(body, /<section id="edit-conflict"[^>]*hidden>/);
+  assert.match(body, /<script type="module" src="\/assets\/build\/editor\.js"><\/script>/);
+});
+
+// Cosense の「+」と同じく、/:project/new はタイトルの無い新規ページの画面で、空のタイトル行から書き始める（#436）。
+void test('/:project/new は空のタイトル行だけの新規ページの画面を返す', async () => {
+  const s = await makeServer();
+  const cookie = await loginAs(s);
+  const project = await s.storage.ensureProject('proj', s.clock.t);
+  // new へリンクしているページがあっても、関連ページは描かない。
+  await s.storage.commit({
+    projectId: project.id,
+    pageId: 'linking',
+    commitId: 'linking-commit',
+    baseVersion: 0,
+    ops: [
+      { type: 'insert', id: 'linking-title', after: '_head', text: 'Linking' },
+      { type: 'insert', id: 'linking-body', after: 'linking-title', text: '[new]' },
+    ],
+    actorId: 'u',
+    now: s.clock.t,
+  });
+
+  const res = await s.request('/proj/new', {}, cookie);
+
+  assert.equal(res.status, 200);
+  const body = await res.text();
+  assert.match(body, /<title>new - proj<\/title>/);
+  assert.match(body, /<div class="line-row" id="Lnew-title">\s*<span class="telomere unread w-10" aria-hidden="true"><\/span>\s*<h1 class="line-title"><\/h1>/);
+  assert.equal(dataAttribute(body, 'title'), '');
+  assert.equal(dataAttribute(body, 'new-page'), 'true');
+  assert.doesNotMatch(body, /data-page-id/);
+  assert.doesNotMatch(body, /class="related-pages"/);
   assert.match(body, /<script type="module" src="\/assets\/build\/editor\.js"><\/script>/);
 });
 

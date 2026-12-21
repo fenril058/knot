@@ -4,6 +4,7 @@ import { makeStorage } from '../helpers/storage.ts';
 import { BadCommitError } from '../../src/storage/types.ts';
 import { opsHash } from '../../src/storage/hash.ts';
 import type { LineOp } from '../../src/core/ops.ts';
+import { assertReservedTitleContract, isReservedTitleError } from '../helpers/reservedTitleContract.ts';
 
 void test('opsHash はキー順に依存しない決定的ハッシュ', () => {
   const a: LineOp[] = [{ type: 'insert', id: 'l1', after: '_head', text: 'T' }];
@@ -22,6 +23,29 @@ async function setup() {
   const project = await storage.ensureProject('wiki', 1000);
   return { db, storage, project };
 }
+
+void test('SQLite は、照合して予約のタイトル（new、.、..）になる書き込みを拒否する（#436）', async () => {
+  const { storage, project } = await setup();
+  await assertReservedTitleContract(storage, project.id, 'u');
+});
+
+void test('本文の置き換えでも、タイトルが new になるページは作らず、既存ページのタイトルも new にしない（#436）', async () => {
+  const { storage, project } = await setup();
+  await assert.rejects(storage.replacePageText({
+    projectId: project.id, pageId: null, urlTitleLc: 'new', baseVersion: 0, newTexts: ['new', 'body'], actorId: 'u', now: 1000,
+  }), isReservedTitleError);
+  assert.equal(await storage.getPageByTitle(project.id, 'new'), null);
+
+  const created = await storage.replacePageText({
+    projectId: project.id, pageId: null, urlTitleLc: 'old', baseVersion: 0, newTexts: ['Old', 'body'], actorId: 'u', now: 1000,
+  });
+  assert.equal(created.kind, 'applied');
+  const page = await storage.getPageByTitle(project.id, 'old');
+  await assert.rejects(storage.replacePageText({
+    projectId: project.id, pageId: page!.id, urlTitleLc: 'old', baseVersion: 1, newTexts: ['New', 'body'], actorId: 'u', now: 1010,
+  }), isReservedTitleError);
+  assert.equal((await storage.getPageById(page!.id))?.title, 'Old');
+});
 
 void test('最初のコミットでページが作られ version 1 になる', async () => {
   const { storage, project } = await setup();

@@ -1,0 +1,329 @@
+import { test, expect, type Page } from '@playwright/test';
+import { loginE2eAccount, replaceEditorDocument, startEditing } from './helpers.ts';
+
+// Cosense の「+」と同じく、新規作成はタイトルを聞かずに新規ページの画面（/:project/new）を開き、空のタイトル行から
+// 書き始める。最初の保存で、その時点のタイトル行のタイトルのページを作り、URL をそのタイトルへ置き換える（#436）。
+
+// login の回数制限（e2e/server.ts）にかからないよう、回復記録を扱うテストはアカウントを分ける。
+async function createProject(
+  page: Page,
+  testInfo: { workerIndex: number; repeatEachIndex: number },
+  name: string,
+  account = 'new-page-e2e',
+): Promise<string> {
+  await loginE2eAccount(page, account);
+  const project = `${name}-${testInfo.workerIndex}-${testInfo.repeatEachIndex}`;
+  const response = await page.request.post(`/api/knot/projects/${project}`, { headers: { 'X-Knot-Client': 'e2e' } });
+  expect(response.ok()).toBe(true);
+  return project;
+}
+
+// コミットの ID と行の ID はプロジェクトをまたいで一意なので、プロジェクトの名前を含める。
+async function createPageIn(page: Page, project: string, title: string, body: string[]): Promise<void> {
+  const ops = [title, ...body].map((text, index) => ({
+    type: 'insert' as const,
+    id: `${project}/${title}-${index}`,
+    after: index === 0 ? '_head' : `${project}/${title}-${index - 1}`,
+    text,
+  }));
+  const response = await page.request.post(`/api/knot/pages/${project}/${encodeURIComponent(title)}/commits`, {
+    headers: { 'X-Knot-Client': 'e2e' },
+    data: { commitId: `${project}/${title}-create`, baseVersion: 0, ops },
+  });
+  expect(response.ok()).toBe(true);
+}
+
+async function pageTitles(page: Page, project: string): Promise<string[]> {
+  const response = await page.request.get(`/api/pages/${project}?limit=100`);
+  expect(response.ok()).toBe(true);
+  return (await response.json()).pages.map((entry: { title: string }) => entry.title);
+}
+
+async function pageLines(page: Page, project: string, title: string): Promise<string[]> {
+  const response = await page.request.get(`/api/pages/${project}/${encodeURIComponent(title)}`);
+  expect(response.ok()).toBe(true);
+  return (await response.json()).lines.map((line: { text: string }) => line.text);
+}
+
+// 書き込みのコミットの request を数える。保存を止めている間に送っていないことを確かめる。
+function countCommits(page: Page): { count: () => number } {
+  let count = 0;
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/commits')) count += 1;
+  });
+  return { count: () => count };
+}
+
+// 自動保存は入力が止まって 500ms 後なので、それより長く待つ。
+async function waitLongerThanAutosave(page: Page): Promise<void> {
+  await page.waitForTimeout(1000);
+}
+
+test('プロジェクトのトップの新規作成は、タイトルを聞かずに新規ページの画面を開き、書いたタイトルでページを作る', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'new-page-top');
+  await page.goto(`/${project}`);
+
+  await page.locator('#create-page-button').click();
+
+  await expect(page).toHaveURL(`/${project}/new`);
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await expect(page).toHaveTitle(`new - ${project}`);
+  // 読み込むとタイトル行で編集を始める。
+  await expect(page.locator('#editor-root .cm-content')).toBeFocused();
+  await expect(page.locator('#editor-root .cm-line')).toHaveText(['']);
+
+  await page.keyboard.type('First page');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('body');
+
+  await expect(page.locator('#save-status')).toHaveText('保存済み');
+  await expect(page).toHaveURL(`/${project}/First_page`);
+  expect(await pageLines(page, project, 'First page')).toEqual(['First page', 'body']);
+  expect(await pageTitles(page, project)).toEqual(['First page']);
+});
+
+test('新規ページの画面で何も書かずに離れても、ページは作られない', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'new-page-leave');
+  const commits = countCommits(page);
+  await page.goto(`/${project}/new`);
+  await expect(page.locator('#editor-root .cm-content')).toBeFocused();
+
+  await page.goto(`/${project}`);
+
+  await expect(page.locator('.page-list-status')).toHaveText('0 pages');
+  expect(commits.count()).toBe(0);
+});
+
+test('タイトル行が空の間は保存せず理由を出し、タイトルを書くとそのタイトルで作る', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'new-page-empty');
+  const commits = countCommits(page);
+  await page.goto(`/${project}/new`);
+  await expect(page.locator('#editor-root .cm-content')).toBeFocused();
+
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('body first');
+  await waitLongerThanAutosave(page);
+
+  await expect(page.locator('#save-status')).toHaveText('タイトルを書くと保存します');
+  expect(commits.count()).toBe(0);
+  expect(await pageTitles(page, project)).toEqual([]);
+
+  await page.keyboard.press('ControlOrMeta+Home');
+  await page.keyboard.type('Late title');
+
+  await expect(page.locator('#save-status')).toHaveText('保存済み');
+  await expect(page).toHaveURL(`/${project}/Late_title`);
+  expect(await pageLines(page, project, 'Late title')).toEqual(['Late title', 'body first']);
+});
+
+test('タイトル行が new の間は保存せず理由を出し、ほかのタイトルにすると作る', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'new-page-reserved');
+  const commits = countCommits(page);
+  await page.goto(`/${project}/new`);
+  await expect(page.locator('#editor-root .cm-content')).toBeFocused();
+
+  await page.keyboard.type('New');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('body');
+  await waitLongerThanAutosave(page);
+
+  await expect(page.locator('#save-status')).toHaveText('「new」はタイトルに使えません');
+  expect(commits.count()).toBe(0);
+  expect(await pageTitles(page, project)).toEqual([]);
+
+  await page.keyboard.press('ControlOrMeta+Home');
+  await page.keyboard.press('End');
+  await page.keyboard.type('s');
+
+  await expect(page.locator('#save-status')).toHaveText('保存済み');
+  await expect(page).toHaveURL(`/${project}/News`);
+  expect(await pageLines(page, project, 'News')).toEqual(['News', 'body']);
+});
+
+// URL のパスの . はブラウザが畳むので、そのタイトルへのコミットは別の path へ届き、再送が止まらなかった（#438）。
+test('タイトル行が . の間は保存せず理由を出し、ほかのタイトルにすると作る', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'new-page-dot');
+  const commits = countCommits(page);
+  await page.goto(`/${project}/new`);
+  await expect(page.locator('#editor-root .cm-content')).toBeFocused();
+
+  await page.keyboard.type('.');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('body');
+  await waitLongerThanAutosave(page);
+
+  await expect(page.locator('#save-status')).toHaveText('「.」はタイトルに使えません');
+  expect(commits.count()).toBe(0);
+
+  await page.keyboard.press('ControlOrMeta+Home');
+  await page.keyboard.press('End');
+  await page.keyboard.type('dot');
+
+  await expect(page.locator('#save-status')).toHaveText('保存済み');
+  await expect(page).toHaveURL(`/${project}/.dot`);
+  expect(await pageLines(page, project, '.dot')).toEqual(['.dot', 'body']);
+});
+
+// 止めた編集の回復記録を戻した直後も、エラーではなく止めた理由を出す（#438）。
+test('タイトル行が空のまま再読み込みすると、書いた本文を戻し、保存していない理由を出す', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'new-page-reload', 'new-page-recovery-e2e');
+  await page.goto(`/${project}/new`);
+  await expect(page.locator('#editor-root .cm-content')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('kept body');
+  await waitLongerThanAutosave(page);
+  await expect(page.locator('#save-status')).toHaveText('タイトルを書くと保存します');
+
+  await page.reload();
+
+  await expect(page.locator('#editor-root .cm-line')).toHaveText(['', 'kept body']);
+  await expect(page.locator('#save-status')).toHaveText('タイトルを書くと保存します');
+  expect(await pageTitles(page, project)).toEqual([]);
+});
+
+// 新規ページの画面で送ったページを作るコミットの回復記録を、応答の前に再読み込みして戻したとき。開いたタイトルは
+// 送ったタイトルではなく画面のタイトル（空）なので、先にあるページに合わせない（#438 のレビュー）。
+// 新規ページの画面は開くとすぐに編集を始めるので、回復記録は開く前に、同じ origin のほかの画面で置く。
+async function restoreUnansweredCreation(page: Page, project: string, draftTexts?: string[]): Promise<void> {
+  await page.goto(`/${project}`);
+  await page.evaluate(({ key, record }) => localStorage.setItem(key, JSON.stringify(record)), {
+    key: `knot:pending:${project}/title:/editor:unanswered`,
+    record: {
+      commitId: `${project}/unanswered-create`,
+      baseVersion: 0,
+      ops: [
+        { type: 'insert', id: `${project}/unanswered-title`, after: '_head', text: 'Java' },
+        { type: 'insert', id: `${project}/unanswered-body`, after: `${project}/unanswered-title`, text: 'mine' },
+      ],
+      baseLines: [],
+      title: 'Java',
+      ...(draftTexts === undefined ? {} : { draftTexts }),
+    },
+  });
+  await page.goto(`/${project}/new`);
+  await expect(page.locator('#recovery-dialog')).toBeVisible();
+  await page.locator('#recovery-records button').first().click();
+}
+
+test('ページを作る保存を、応答の前に再読み込みして戻しても、既にあるページに合わせず止める', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'new-page-restore-exists', 'new-page-recovery-e2e');
+  await createPageIn(page, project, 'Java', ['remote']);
+
+  await restoreUnansweredCreation(page, project);
+
+  await expect(page.locator('#save-status')).toHaveText('「Java」というページは既にあります');
+  await expect(page.locator('#editor-root .cm-line')).toHaveText(['Java', 'mine']);
+  expect(await pageLines(page, project, 'Java')).toEqual(['Java', 'remote']);
+});
+
+test('ページを作る保存の送信中にタイトルを書き換えて再読み込みすると、書き換えたタイトルで作り、先にあるページの行を混ぜない', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'new-page-restore-renamed', 'new-page-recovery-e2e');
+  await createPageIn(page, project, 'Java', ['remote']);
+
+  await restoreUnansweredCreation(page, project, ['JavaScript', 'mine']);
+
+  await expect(page.locator('#save-status')).toHaveText('保存済み');
+  await expect(page.locator('#editor-root .cm-line')).toHaveText(['JavaScript', 'mine']);
+  expect(await pageLines(page, project, 'JavaScript')).toEqual(['JavaScript', 'mine']);
+  expect(await pageLines(page, project, 'Java')).toEqual(['Java', 'remote']);
+});
+
+test('ページの無いタイトルの画面で、最初の保存の前にタイトル行を書き換えると、書き換えたタイトルで作る', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'new-page-retitle');
+  await page.goto(`/${project}/Draft_title`);
+  await startEditing(page, 0);
+  await expect(page.locator('#editor-root .cm-content')).toBeFocused();
+
+  await replaceEditorDocument(page, ['Final title', 'body']);
+
+  await expect(page.locator('#save-status')).toHaveText('保存済み');
+  await expect(page).toHaveURL(`/${project}/Final_title`);
+  expect(await pageTitles(page, project)).toEqual(['Final title']);
+  expect(await pageLines(page, project, 'Final title')).toEqual(['Final title', 'body']);
+});
+
+// 既にあるタイトルを書くと、同じタイトルのページを並行して作ったとき（#381）と同じく、先にあるページのタイトル行を
+// 手元のタイトル行として扱い、本文を合わせる。Cosense の `_2` にはしない（#436 の範囲外）。
+// 書いたタイトルのページが既にあっても、そのページに合わせない。打ちかけのタイトル（Java と打って止まり、Script と
+// 続ける途中）で先にあるページへ乗り換えると、続きの入力でそのページをリネームしていた（#438 のレビュー）。
+test('新規ページの画面で既にあるタイトルを書くと、保存せず理由を出し、続けて書いたタイトルで作る', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'new-page-existing');
+  await createPageIn(page, project, 'Java', ['existing body']);
+  await page.goto(`/${project}/new`);
+  await expect(page.locator('#editor-root .cm-content')).toBeFocused();
+
+  await page.keyboard.type('Java');
+  await waitLongerThanAutosave(page);
+
+  await expect(page.locator('#save-status')).toHaveText('「Java」というページは既にあります');
+  await expect(page).toHaveURL(`/${project}/new`);
+  await expect(page.locator('#editor-root .cm-line')).toHaveText(['Java']);
+
+  await page.keyboard.type('Script');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('new body');
+
+  await expect(page.locator('#save-status')).toHaveText('保存済み');
+  await expect(page).toHaveURL(`/${project}/JavaScript`);
+  expect(await pageLines(page, project, 'JavaScript')).toEqual(['JavaScript', 'new body']);
+  expect(await pageLines(page, project, 'Java')).toEqual(['Java', 'existing body']);
+  expect((await pageTitles(page, project)).toSorted()).toEqual(['Java', 'JavaScript']);
+});
+
+// 送信中のコミットの回復記録を再読み込みで戻したとき、その後にほかの編集が入っていても、予約のタイトルのために
+// 止めている手元の編集を捨てない（#438 のレビュー）。
+test('予約のタイトルのために止めた編集は、再送の後にほかの編集が入っていても、戻したときに捨てない', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'new-page-restore-held', 'new-page-recovery-e2e');
+  await createPageIn(page, project, 'Held', ['body']);
+  const created = await (await page.request.get(`/api/pages/${project}/Held`)).json();
+  const baseLines = created.lines.map((line: Record<string, unknown>) => ({ ...line, updatedVersion: created.version }));
+  // 手元から送ったコミット（応答は届かなかった）と、その後のほかの人の編集を、サーバに先に入れておく。
+  const body = `${project}/Held-1`;
+  const sent = { commitId: `${project}/held-sent`, baseVersion: created.version, ops: [{ type: 'update', id: body, text: 'sent' }] };
+  for (const commit of [sent, { commitId: `${project}/held-remote`, baseVersion: created.version + 1, ops: [{ type: 'update', id: body, text: 'remote' }] }]) {
+    const response = await page.request.post(`/api/knot/pages/${project}/Held/commits`, { headers: { 'X-Knot-Client': 'e2e' }, data: commit });
+    expect(response.ok()).toBe(true);
+  }
+
+  await page.goto(`/${project}/Held`);
+  await page.evaluate(({ key, record }) => localStorage.setItem(key, JSON.stringify(record)), {
+    key: `knot:pending:${project}/page:${created.id}/editor:held`,
+    record: { ...sent, baseLines, title: 'Held', pageId: created.id, draftTexts: ['new', 'draft'] },
+  });
+  await startEditing(page);
+  await expect(page.locator('#recovery-dialog')).toBeVisible();
+  await page.locator('#recovery-records button').first().click();
+
+  await expect(page.locator('#editor-root .cm-line')).toHaveText(['new', 'draft']);
+  await expect(page.locator('#save-status')).toHaveText('「new」はタイトルに使えません');
+  expect(await pageLines(page, project, 'Held')).toEqual(['Held', 'remote']);
+});
+
+test('リネームと複製で予約のタイトルを指定すると、送らずに理由を出す', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'new-page-operation');
+  await createPageIn(page, project, 'Source', ['body']);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/${project}/Source`);
+  const writes: string[] = [];
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === 'POST' && path.startsWith('/api/knot/pages/')) writes.push(path);
+  });
+
+  for (const operation of ['rename', 'duplicate'] as const) {
+    for (const [title, shown] of [['New', 'new'], ['..', '..']] as const) {
+      if (!await page.locator('#page-actions').evaluate((details: HTMLDetailsElement) => details.open)) {
+        await page.locator('#page-actions > summary').click();
+      }
+      await page.locator(`#${operation}-button`).click();
+      await expect(page.locator(`#${operation}-dialog`)).toBeVisible();
+      await page.locator(`#${operation}-title`).fill(title);
+      await page.locator(`#${operation}-form button[type="submit"]`).click();
+      await expect(page.locator(`#${operation}-error`)).toHaveText(`「${shown}」はタイトルに使えません。別のタイトルを指定してください`);
+      await page.keyboard.press('Escape');
+      await expect(page.locator(`#${operation}-dialog`)).toBeHidden();
+    }
+  }
+  expect(writes).toEqual([]);
+  expect(await pageTitles(page, project)).toEqual(['Source']);
+});

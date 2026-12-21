@@ -47,7 +47,7 @@ void test('編集用 pageId があれば古い URL タイトルからリネー�
     pageId,
     commitId: 'rename-commit',
     baseVersion: page!.version,
-    ops: [{ type: 'update', id: page!.lines[0]!.id, text: 'New' }],
+    ops: [{ type: 'update', id: page!.lines[0]!.id, text: 'Moved' }],
     actorId: account.actorId,
     now: s.clock.t + 1,
   });
@@ -55,7 +55,7 @@ void test('編集用 pageId があれば古い URL タイトルからリネー�
   const response = await s.request(`/api/pages/proj/Old?pageId=${pageId}`, {}, cookie);
 
   assert.equal(response.status, 200);
-  assert.equal((await response.json()).title, 'New');
+  assert.equal((await response.json()).title, 'Moved');
 });
 
 void test('GET /api/pages/:project/search/titles', async () => {

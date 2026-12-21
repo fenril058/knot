@@ -41,13 +41,8 @@ ${pageNav(project.name, html`<a href="/">プロジェクト一覧</a>`)}
 <main>
 <h1 class="visually-hidden">${project.displayName}</h1>
 <div id="page-list-root" class="page-list-toolbar" data-project="${project.name}">
-<button type="button" id="create-page-button" class="tool-button">新規作成</button>
+<a id="create-page-button" class="tool-button" href="/${encodeURIComponent(project.name)}/new">新規作成</a>
 ${pageSortMenu(sort)}
-<dialog id="create-page-dialog"><form id="create-page-form">
-<h2>ページを新規作成</h2>
-<label>タイトル <input id="create-page-title" name="title" required></label>
-<div class="dialog-actions"><button type="submit">作成</button><button type="button" data-dialog-close>キャンセル</button></div>
-</form></dialog>
 </div>
 <ul class="card-grid" role="list">${result.pages.map((page) =>
     pageCardListItem(project.name, page, allowedImageHosts, { headingLevel: 2, imageLoading: 'eager' }),

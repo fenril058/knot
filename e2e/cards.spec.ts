@@ -288,11 +288,9 @@ test('プロジェクトのトップは見出しを出さず、札の上の tool
   expect({ right: Math.round(statusBox.x + statusBox.width), bottom: Math.round(statusBox.y + statusBox.height) })
     .toEqual({ right: 1280, bottom: 800 });
 
-  // 新規作成の dialog から、入れたタイトルのページを開く。
+  // 新規作成はタイトルを聞かず、新規ページの画面を開く（#436）。
   await button.click();
-  await page.locator('#create-page-title').fill('third card');
-  await page.locator('#create-page-form button[type="submit"]').click();
-  await expect(page).toHaveURL(`/${project}/third_card`);
+  await expect(page).toHaveURL(`/${project}/new`);
 });
 
 test('プロジェクトのトップの並び替えの menu で、ページを選んだ順に並べ、選んだ並び替えを残す', async ({ page }) => {
