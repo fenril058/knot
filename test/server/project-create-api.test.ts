@@ -22,7 +22,7 @@ void test('POST /api/knot/projects/:project で空プロジェクトを作れる
 void test('POST /api/knot/projects/:project は不正・予約済み・長すぎる名前を拒否する', async () => {
   const { s, cookie } = await setup();
 
-  for (const name of ['bad_NAME!', 'api', 'a'.repeat(65)]) {
+  for (const name of ['bad_NAME!', 'api', 'new', 'projects', '-wiki', 'wiki-', 'a', 'a'.repeat(49)]) {
     const res = await s.request(`/api/knot/projects/${name}`, { method: 'POST' }, cookie);
     assert.equal(res.status, 400, name);
     assert.equal((await res.json()).error, 'bad_request');

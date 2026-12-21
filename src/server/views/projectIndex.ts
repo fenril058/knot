@@ -21,7 +21,7 @@ export function projectIndexPage(projects: Project[]): Html {
   enterkeyhint="done"
   aria-describedby="create-project-help create-project-error"
 >
-<p id="create-project-help">1〜64文字の小文字の英数字とハイフンを使用できます。</p>
+<p id="create-project-help">2〜48文字の小文字の英数字とハイフンを使用できます。先頭と末尾は英数字にしてください。</p>
 <p id="create-project-error" class="error" role="alert" hidden></p>
 <button type="submit">プロジェクトを作成</button>
 </form>

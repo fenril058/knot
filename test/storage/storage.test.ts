@@ -32,40 +32,48 @@ void test('不正・予約語のプロジェクト名を拒否する', async () 
   await assert.rejects(storage.ensureProject('api', 1), StorageError);
   // 設定の画面の path（#394）。
   await assert.rejects(storage.ensureProject('settings', 1), StorageError);
+  // Cosense と同じ予約語（#437）。projects は作成の画面の path（/projects/new）に使う。
+  await assert.rejects(storage.ensureProject('new', 1), StorageError);
+  await assert.rejects(storage.ensureProject('projects', 1), StorageError);
   await storage.close();
 });
 
-void test('新規プロジェクト名は64文字を受理し、65文字を拒否する', async () => {
+// Cosense と同じく、先頭と末尾は英数字にする（#437）。
+void test('先頭か末尾がハイフンのプロジェクト名を拒否する', async () => {
   const { storage } = makeStorage();
-  const accepted = 'a'.repeat(64);
-  const rejected = 'a'.repeat(65);
-
-  assert.equal((await storage.ensureProject(accepted, 1)).name, accepted);
-  await assert.rejects(storage.ensureProject(rejected, 1), StorageError);
+  for (const name of ['-wiki', 'wiki-', '--']) {
+    await assert.rejects(storage.ensureProject(name, 1), StorageError, name);
+  }
+  assert.equal((await storage.ensureProject('my-wiki', 1)).name, 'my-wiki');
   await storage.close();
 });
 
-void test('既存の65文字のプロジェクトは引き続き ensure できる', async () => {
-  const { db, storage } = makeStorage();
-  const name = 'a'.repeat(65);
-  db.prepare(
-    'INSERT INTO projects (id, name, display_name, created, updated) VALUES (?, ?, ?, ?, ?)',
-  ).run('legacy-project', name, name, 1, 1);
-
-  assert.equal((await storage.ensureProject(name, 2)).id, 'legacy-project');
+// Cosense と同じく 2〜48 文字（#437）。
+void test('新規プロジェクト名は2〜48文字を受理し、1文字と49文字を拒否する', async () => {
+  const { storage } = makeStorage();
+  for (const name of ['ab', 'a'.repeat(48)]) {
+    assert.equal((await storage.ensureProject(name, 1)).name, name);
+  }
+  for (const name of ['a', 'a'.repeat(49)]) {
+    await assert.rejects(storage.ensureProject(name, 1), StorageError, name);
+  }
   await storage.close();
 });
 
-void test('既存行でも不正文字と予約語のプロジェクト名を拒否する', async () => {
+// #46 では65文字以上の既存行を ensure できたが、規則を Cosense に揃えたときにこの例外もやめた（#437）。
+void test('既存行でも規則に合わないプロジェクト名を拒否し、開くことはできる', async () => {
   const { db, storage } = makeStorage();
   const insert = db.prepare(
     'INSERT INTO projects (id, name, display_name, created, updated) VALUES (?, ?, ?, ?, ?)',
   );
-  insert.run('legacy-invalid', 'Bad Name', 'Bad Name', 1, 1);
-  insert.run('legacy-reserved', 'api', 'api', 1, 1);
+  const names = ['Bad Name', 'api', 'new', 'projects', '-wiki', 'wiki-', 'a', 'a'.repeat(49), 'a'.repeat(65)];
+  for (const [index, name] of names.entries()) insert.run(`legacy-${index}`, name, name, 1, 1);
 
-  await assert.rejects(storage.ensureProject('Bad Name', 2), StorageError);
-  await assert.rejects(storage.ensureProject('api', 2), StorageError);
+  for (const name of names) {
+    await assert.rejects(storage.createProject(name, 2), StorageError, name);
+    await assert.rejects(storage.ensureProject(name, 2), StorageError, name);
+    assert.notEqual(await storage.getProject(name), null, name);
+  }
   await storage.close();
 });
 

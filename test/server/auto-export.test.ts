@@ -64,13 +64,13 @@ void test('prefix が共通するプロジェクトの世代を別々に管理�
   const dataDir = mkdtempSync(join(tmpdir(), 'knot-auto-export-data-'));
   const dir = mkdtempSync(join(tmpdir(), 'knot-auto-export-out-'));
   const { storage } = makeStorage();
-  await addProject(storage, 'a');
-  await addProject(storage, 'a-b');
+  await addProject(storage, 'ab');
+  await addProject(storage, 'ab-c');
   await runAutoExportOnce(storage, dataDir, { dir, keep: 1 }, NOW);
   await runAutoExportOnce(storage, dataDir, { dir, keep: 1 }, NOW + 1);
 
-  assert.deepEqual(zipNames(dir, 'a'), ['20251009-085501.zip']);
-  assert.deepEqual(zipNames(dir, 'a-b'), ['20251009-085501.zip']);
+  assert.deepEqual(zipNames(dir, 'ab'), ['20251009-085501.zip']);
+  assert.deepEqual(zipNames(dir, 'ab-c'), ['20251009-085501.zip']);
   await storage.close();
 });
 

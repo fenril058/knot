@@ -60,7 +60,7 @@ createForm.addEventListener('submit', (event) => {
       }
       if (response.status === 400 || response.status === 404) {
         showFailure(
-          'そのプロジェクト名は使用できません。1〜64文字の小文字の英数字とハイフンを使い、予約済みの名前を避けてください。',
+          'そのプロジェクト名は使用できません。2〜48文字の小文字の英数字とハイフンを使い、先頭と末尾を英数字にして、予約済みの名前を避けてください。',
         );
         return;
       }
