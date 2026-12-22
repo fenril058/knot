@@ -78,12 +78,21 @@ const resolveConflictButton = resolveConflictButtonElement;
 const recoveryDialog = recoveryDialogElement;
 const recoveryRecords = recoveryRecordsElement;
 const startFreshButton = startFreshButtonElement;
+// 画面の左下のページのタイトル（#307）。Cosense と同じく、保存を待たずに編集中のタイトル行に合わせる（#318）。
+const statusPageTitle = document.querySelector<HTMLElement>('.status-page-title');
 
 const data = editorRoot.dataset;
-if (data.project === undefined || data.title === undefined || data.userName === undefined || data.cspNonce === undefined) {
+if (
+  data.project === undefined
+  || data.projectDisplayName === undefined
+  || data.title === undefined
+  || data.userName === undefined
+  || data.cspNonce === undefined
+) {
   throw new Error('editor data attributes are missing');
 }
 const project = data.project;
+const projectDisplayName = data.projectDisplayName;
 const title = data.title;
 const userName = data.userName;
 const cspNonce = data.cspNonce;
@@ -360,6 +369,10 @@ function clearConflictPanel(): void {
   resolveConflictButton.disabled = false;
 }
 
+function showTitleLine(text: string): void {
+  if (statusPageTitle !== null) statusPageTitle.textContent = text;
+}
+
 function syncEditorLocation(previousTitle: string): void {
   const oldKey = storageKey;
   const baseKey = pendingKey(engine.currentTitle, engine.pageId);
@@ -378,8 +391,11 @@ function syncEditorLocation(previousTitle: string): void {
       storageWarning = STORAGE_WARNING;
     }
   }
+  // 文書のタイトルは、Cosense と同じく URL を新しいタイトルへ置き換えるときに書き換える（#318）。サーバが描くとき
+  // （pageView.ts）と同じく「ページのタイトル - プロジェクトの表示名」にする。
   if (engine.currentTitle !== previousTitle) {
     window.history.replaceState(null, '', pageHref(project, engine.currentTitle));
+    document.title = `${engine.currentTitle} - ${projectDisplayName}`;
   }
 }
 
@@ -869,6 +885,10 @@ async function start(initialTarget?: InitialEditTarget): Promise<void> {
         title: () => engine.currentTitle,
         now: telomereTime,
       }),
+      // サーバの版で文書を差し替えたとき（suppressChanges）も、タイトル行は変わりうる。
+      EditorView.updateListener.of((update) => {
+        if (update.docChanged) showTitleLine(update.state.doc.line(1).text);
+      }),
       EditorView.updateListener.of((update) => {
         if (!update.docChanged || suppressChanges) return;
         statusMessage = undefined;
@@ -877,6 +897,8 @@ async function start(initialTarget?: InitialEditTarget): Promise<void> {
       }),
     ],
   });
+  // 未保存の編集を戻したときは、編集を始めた時点のタイトル行が、サーバの描いたタイトルと違うことがある。
+  showTitleLine(view.state.doc.line(1).text);
   // editor-active は view を代入した後に付ける。keydown handler はこの class だけを見て
   // view.focus() を呼ぶので、先に付けると view 未代入の窓ができる。
   editorRoot.classList.add('editor-active');
