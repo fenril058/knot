@@ -5,6 +5,7 @@ import { pageHref, titleLc } from '../../core/title.ts';
 import { renderLines } from '../../render/render.ts';
 import type { ApplicationDeps } from '../application.ts';
 import { resolvePage, resolveProject, safeDecode, type ApiEnv } from '../http.ts';
+import { newProjectPage } from '../views/newProject.ts';
 import { isPageSort, pageListPage } from '../views/pageList.ts';
 import { emptyPageView, linkedEmptyPages, newPageView, pageViewPage, projectNotFoundPage } from '../views/pageView.ts';
 import { projectIndexPage } from '../views/projectIndex.ts';
@@ -30,6 +31,9 @@ export function registerPageRoutes(app: Hono<ApiEnv>, deps: ApplicationDeps): vo
 
   // 設定の画面（#394）。プロジェクトの path より先に置く。settings はプロジェクト名の予約語。
   app.get('/settings', (c) => c.html(settingsPage()));
+
+  // プロジェクトの作成の画面（#437）。ページの path（/:project/:title）より先に置く。projects はプロジェクト名の予約語。
+  app.get('/projects/new', (c) => c.html(newProjectPage()));
 
   app.get('/:project', async (c) => {
     const project = await deps.storage.getProject(c.req.param('project'));

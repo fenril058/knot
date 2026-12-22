@@ -73,6 +73,38 @@ function isSuccessfulCommitWithLineUpdate(
   }
 }
 
+// 作成は専用の画面で行う（#437）。
+test('mobile browser でプロジェクト一覧から作成の画面へ移り、プロジェクトを作れる', async ({ page }, testInfo) => {
+  const expectedWidth = expectedViewportWidths[testInfo.project.name];
+  if (expectedWidth === undefined) throw new Error(`unexpected mobile project: ${testInfo.project.name}`);
+  await loginE2eAccount(page, 'project-mobile-e2e');
+
+  await page.goto('/');
+  await page.getByRole('link', { name: '新しいプロジェクト' }).tap();
+  await expect(page).toHaveURL('/projects/new');
+  // 送信は module script が listener を付けてから効く。
+  await page.waitForLoadState();
+  await expectMobileLayout(page, expectedWidth);
+
+  const name = page.getByLabel('プロジェクト名');
+  const error = page.locator('#create-project-error');
+  const createButton = page.getByRole('button', { name: 'プロジェクトを作成' });
+  await expect(name).toBeInViewport();
+  await expect(createButton).toBeInViewport();
+
+  await name.fill('a');
+  await createButton.tap();
+  await expect(error).toContainText('2文字以上');
+  await expect(error).toBeInViewport();
+  await expectMobileLayout(page, expectedWidth);
+
+  const project = `mobile-${testInfo.project.name}-${testInfo.repeatEachIndex}`;
+  await name.fill(project);
+  await createButton.tap();
+  await expect(page).toHaveURL(`/${project}`);
+  await expect(page.getByRole('heading', { name: project })).toBeVisible();
+});
+
 test('mobile browser でページを探して編集し、再読み込み後も内容が残る', async ({ page }, testInfo) => {
   const expectedWidth = expectedViewportWidths[testInfo.project.name];
   if (expectedWidth === undefined) throw new Error(`unexpected mobile project: ${testInfo.project.name}`);

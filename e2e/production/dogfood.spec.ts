@@ -59,7 +59,10 @@ test('authenticated browser creates, edits, reloads and searches persistent cont
   const project = `dogfood-smoke-${suffix}`;
   const title = `sentinel-${suffix}`;
 
+  // 作成は一覧のリンクから移る専用の画面で行う（#437）。
   await page.goto('/');
+  await page.getByRole('link', { name: '新しいプロジェクト' }).click();
+  await expect(page).toHaveURL('/projects/new');
   await expect(page.locator('#create-project-name')).toBeVisible();
   await page.locator('#create-project-name').fill(project);
   await page.locator('#create-project-name').press('Enter');

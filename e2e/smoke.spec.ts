@@ -17,9 +17,14 @@ declare global {
   }
 }
 
-test('プロジェクト一覧から keyboard で作成し、入力エラーと重複を理解できる', async ({ page }) => {
+test('プロジェクト一覧から作成の画面へ移って keyboard で作成し、入力エラーと重複を理解できる', async ({ page }) => {
   await loginProjectE2e(page);
   await page.goto('/');
+
+  // 作成は専用の画面で行い、一覧にはそこへのリンクを置く（#437）。
+  await page.getByRole('link', { name: '新しいプロジェクト' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/projects\/new$/);
 
   const name = page.locator('#create-project-name');
   const error = page.locator('#create-project-error');
@@ -29,23 +34,50 @@ test('プロジェクト一覧から keyboard で作成し、入力エラーと�
   await expect(page).toHaveURL(/\/browser-created$/);
   await expect(page.getByRole('heading', { name: 'browser-created' })).toBeVisible();
 
+  // 規則に合わない名前は、送らずに理由を分けて示す（#437）。
+  const createRequests: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().includes('/api/knot/projects/')) createRequests.push(new URL(request.url()).pathname);
+  });
   for (const [projectName, message] of [
-    ['bad_NAME!', '小文字の英数字とハイフン'],
+    ['bad_NAME!', '使えるのは小文字の英数字とハイフンだけです'],
+    ['wiki-', '先頭と末尾は英数字'],
+    ['..', '使えるのは小文字の英数字とハイフンだけです'],
+    ['a', '2文字以上'],
     ['api', '予約済みの名前'],
-    ['a'.repeat(49), '2〜48文字'],
-    ['wiki-', '先頭と末尾を英数字'],
-    ['..', '小文字の英数字とハイフン'],
-    ['browser-created', 'すでに存在します'],
+    ['projects', '予約済みの名前'],
   ] as const) {
-    await page.goto('/');
+    await page.goto('/projects/new');
     await name.fill(projectName);
     await name.press('Enter');
     await expect(error).toContainText(message);
     await expect(name).toBeFocused();
     await expect(name).toHaveAttribute('aria-invalid', 'true');
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/projects\/new$/);
   }
+  expect(createRequests).toEqual([]);
 
+  // 49 文字目は打てない。
+  await page.goto('/projects/new');
+  await name.focus();
+  await page.keyboard.type('a'.repeat(49));
+  await expect(name).toHaveValue('a'.repeat(48));
+
+  // 既にある名前は、そのプロジェクトへのリンクを添えて示す（#437）。
+  await name.fill('browser-created');
+  await name.press('Enter');
+  await expect(error).toContainText('すでに存在します');
+  await expect(name).toBeFocused();
+  await expect(name).toHaveAttribute('aria-invalid', 'true');
+  await expect(page).toHaveURL(/\/projects\/new$/);
+  const existing = error.getByRole('link', { name: 'browser-created' });
+  await expect(existing).toHaveAttribute('href', '/browser-created');
+  await page.keyboard.press('Tab');
+  await expect(existing).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/browser-created$/);
+
+  await page.goto('/projects/new');
   const staleInvalidHandled = deferred();
   await page.route('**/api/knot/projects/stale-invalid', async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -88,7 +120,7 @@ test('プロジェクト一覧から keyboard で作成し、入力エラーと�
 // 作成の要求を中止しても、server で作成が確定していることがある。応答が届くまで次の要求を送らない（#112）。
 test('作成中に名前を変えても、作成が確定した後に別のプロジェクトを作らない', async ({ page }) => {
   await loginProjectE2e(page);
-  await page.goto('/');
+  await page.goto('/projects/new');
 
   // 要求は server まで届けて作成を確定させ、応答だけを遅らせる。
   const responseGate = deferred();
@@ -154,7 +186,7 @@ test('作成中に名前を変えても、作成が確定した後に別のプ�
 
 test('作成に失敗した要求の応答が届いた後は、変えた名前で作成できる', async ({ page }) => {
   await loginProjectE2e(page);
-  await page.goto('/');
+  await page.goto('/projects/new');
 
   const staleRequestGate = deferred();
   const staleRequestStarted = deferred();
