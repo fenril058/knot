@@ -72,6 +72,7 @@ const accountNames = [
   'settings-e2e',
   'outline-e2e',
   'page-operation-e2e',
+  'title-change-e2e',
 ];
 for (const name of accountNames) {
   await storage.addAccount(
@@ -128,6 +129,11 @@ for (const [lines, at] of [
 ] as const) {
   await seedPage(relatedProject.id, [...lines], at);
 }
+
+// 文書のタイトルの e2e（e2e/title-change.spec.ts）が使うプロジェクト。文書のタイトルが名前ではなく表示名を使うことを
+// 確かめるため、表示名を名前と違えておく。表示名は HTTP API から変えられないので、ここで決める。
+const titledProject = await storage.ensureProject('e2e-titled', now);
+await storage.setProjectDisplayName(titledProject.id, 'タイトルの e2e', now);
 
 const port = Number(process.env.E2E_PORT ?? 4173);
 serve({ fetch: createApp({ storage, config }).fetch, port, hostname: '127.0.0.1' });
