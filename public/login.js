@@ -25,3 +25,6 @@ document.getElementById('login-form').addEventListener('submit', async (e) => {
   }
   p.textContent = msg;
 });
+
+// server は、送信を処理できるようになる前に送られないように、ボタンを disabled で出す（#450）。
+document.querySelector('#login-form button[type="submit"]').disabled = false;
