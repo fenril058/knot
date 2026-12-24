@@ -177,6 +177,8 @@ direnv exec . wrangler deploy --config .wrangler.production.jsonc --secrets-file
 
 Cloudflare dashboard の Workers & Pages で `knot-dogfood` の Access tab を開き、`All traffic` を選びます。
 一人のメールアドレスだけを Allow policy に指定し、`Everyone`、メールドメイン全体、`One-time PIN` のみを含む Allow rule は作りません。
+Access のログイン方法には `One-time PIN` を足し、smoke 用の storage state の保存に使います。
+ログイン方法に足しても、入れる人を決める Allow policy は一人のメールアドレスのまま変えません。
 Access application の audience と team domain を確認し、`.dev/worker-secrets.json` の `audience` と `issuer` を実値へ更新して再配備します。
 `issuer` は `https://<team>.cloudflareaccess.com` 形式です。
 その後、同じ D1 ID で公開設定を再生成して配備します。
@@ -187,7 +189,21 @@ direnv exec . wrangler deploy --config .wrangler.production.jsonc --secrets-file
 ```
 
 公開 URL で Access を通過する前に `/`、`/api/pages/<project>`、`/assets/app.css`、`/assets/build/editor.js` を取得できないことを外部から確かめます。
-Access にログインした browser の storage state を `.dev/access-state.json` に保存し、次の smoke を実行します。
+
+smoke は、Access にログインした browser の storage state を `.dev/access-state.json` から読みます。
+次の command で開いた browser で、メールアドレスを入れ、メールで届いた番号でログインします。
+Google は Playwright が起動した browser でのログインを拒むので、`One-time PIN` を使います。
+プロジェクト一覧が出たら browser の window を閉じます。
+storage state は window を閉じたときに保存されるので、command のほうを止めません。
+このファイルは認証情報なので、Git 管理外に置き、権限を所有者だけにします。
+Access の session が切れると smoke はログイン画面で失敗するので、保存し直します。
+
+```sh
+direnv exec . npx playwright codegen --save-storage=.dev/access-state.json \
+  https://<worker>.<subdomain>.workers.dev
+chmod 600 .dev/access-state.json
+```
+
 smoke は browser ごとに別 project と sentinel page を作り、出力した page ID、version、本文を deploy 前後で比較するために保持します。
 実行のたびに作られた project と page は D1 に残ります。
 実機 smartphone でも同じ URL から project、page、編集、保存、再読み込み、検索を確認します。
