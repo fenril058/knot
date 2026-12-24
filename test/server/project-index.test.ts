@@ -40,6 +40,8 @@ void test('GET /projects/new: 作成の画面を表示する', async () => {
   assert.match(body, /<input[^>]*id="create-project-name"[^>]*required[^>]*maxlength="48"/);
   assert.match(body, /<p id="create-project-help">2〜48文字の小文字の英数字とハイフンを使用できます。先頭と末尾は英数字にしてください。<\/p>/);
   assert.match(body, /<p[^>]*id="create-project-error"[^>]*role="alert"[^>]*hidden/);
+  // script が動く前に送信させない。有効にするのは new-project.js。
+  assert.match(body, /<button type="submit" disabled>プロジェクトを作成<\/button>/);
   assert.match(body, /<script type="module" src="\/assets\/build\/new-project\.js"><\/script>/);
   assert.doesNotMatch(body, /<script>|<style|\son[a-z]+=/i);
 });
