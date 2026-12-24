@@ -93,7 +93,7 @@ export class SyncEngine {
   #status: SyncStatus = 'saved';
   #currentTitle: string;
   // ページを作るコミットを送って、そのタイトルのページが既にあると分かったときの、送ったタイトル。409 で返るページの
-  // タイトルではない。サーバが URL のタイトルを別のページに解く（%45 が E になるなど）と、返るタイトルは送った
+  // タイトルではない。サーバが URL のタイトルを別のページに解く（#443 を直す前の %45 と E など）と、返るタイトルは送った
   // タイトルと違い、それで比べると同じ 409 へすぐ再送し続ける。
   #existingTitle: string | undefined;
   #pageId: string | undefined;

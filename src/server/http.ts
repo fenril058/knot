@@ -37,19 +37,10 @@ export async function resolveProject(storage: Storage, c: Context): Promise<Proj
   return project === undefined ? null : storage.getProject(project);
 }
 
-/** 不正な percent-encoding（例: '%E0%A4%A'）で URIError を 500 にしない */
-export function safeDecode(segment: string): string | null {
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return null;
-  }
-}
-
+// c.req.param() はデコード済みの値を返すので、もう一度デコードしない（#443）。不正な percent-encoding（例:
+// '%E0%A4%A'）は、例外にならず元の字のまま返る。
 export async function resolvePage(storage: Storage, projectId: string, c: Context): Promise<PageSnapshot | null> {
-  const segment = c.req.param('title');
-  if (segment === undefined) return null;
-  const title = safeDecode(segment);
-  if (title === null) return null;
+  const title = c.req.param('title');
+  if (title === undefined) return null;
   return storage.getPageByTitle(projectId, titleLc(title));
 }

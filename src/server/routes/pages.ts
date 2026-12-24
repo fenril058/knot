@@ -4,7 +4,7 @@ import { checkSearchQuery } from '../../core/searchQuery.ts';
 import { pageHref, titleLc } from '../../core/title.ts';
 import { renderLines } from '../../render/render.ts';
 import type { ApplicationDeps } from '../application.ts';
-import { resolvePage, resolveProject, safeDecode, type ApiEnv } from '../http.ts';
+import { resolvePage, resolveProject, type ApiEnv } from '../http.ts';
 import { newProjectPage } from '../views/newProject.ts';
 import { isPageSort, pageListPage } from '../views/pageList.ts';
 import { emptyPageView, linkedEmptyPages, newPageView, pageViewPage, projectNotFoundPage } from '../views/pageView.ts';
@@ -112,7 +112,7 @@ export function registerPageRoutes(app: Hono<ApiEnv>, deps: ApplicationDeps): vo
     const project = await resolveProject(deps.storage, c);
     if (project === null) return c.html(projectNotFoundPage(c.req.param('project')), 404);
 
-    const rawTitle = safeDecode(c.req.param('title')) ?? c.req.param('title');
+    const rawTitle = c.req.param('title');
     const accountId = c.get('accountId');
     const actor = await deps.storage.getActorById(c.get('actorId'));
     const styleNonce = nonce();

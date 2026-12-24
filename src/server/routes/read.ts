@@ -2,7 +2,7 @@ import type { Context, Hono } from 'hono';
 import { parsePageSyntax } from '../../core/syntax.ts';
 import { checkSearchQuery } from '../../core/searchQuery.ts';
 import type { ApplicationDeps } from '../application.ts';
-import { jsonError, resolvePage, resolveProject, safeDecode, type ApiEnv } from '../http.ts';
+import { jsonError, resolvePage, resolveProject, type ApiEnv } from '../http.ts';
 import { titleLc } from '../../core/title.ts';
 import type { PageSummary, PageSort, RelatedPage } from '../../storage/types.ts';
 
@@ -162,8 +162,7 @@ export function registerReadRoutes(app: Hono<ApiEnv>, deps: ApplicationDeps): vo
     if (!project) return jsonError(c, 404, 'not_found');
     const page = await resolvePage(storage, project.id, c);
     if (!page) return jsonError(c, 404, 'not_found');
-    const filename = safeDecode(c.req.param('filename'));
-    if (filename === null) return jsonError(c, 404, 'not_found');
+    const filename = c.req.param('filename');
     const blocks = parsePageSyntax(page.lines.map((line) => line.text).join('\n'), { hasTitle: true });
     const contents: string[] = [];
     for (const block of blocks) {
@@ -190,12 +189,11 @@ export function registerReadRoutes(app: Hono<ApiEnv>, deps: ApplicationDeps): vo
   });
 
   // ページの履歴（#383）。すべてのコミットを版の昇順で返し、各版の復元はクライアントが行う（Workers の CPU を
-  // 使わない）。title は route 形状と percent-encoding の検証にだけ使い、対象は pageId で識別する
+  // 使わない）。title は route 形状にだけ使い、対象は pageId で識別する
   // （ADR 0013 の delete / rename と同じ。編集中にタイトル行を書き換えても、同じページを指せる）。
   app.get('/api/knot/pages/:project/:title/history', async (c) => {
     const project = await resolveProject(storage, c);
     if (!project) return jsonError(c, 404, 'not_found');
-    if (safeDecode(c.req.param('title')) === null) return jsonError(c, 404, 'not_found');
     const pageId = c.req.query('pageId');
     if (pageId === undefined || pageId === '') return jsonError(c, 400, 'bad_request', { message: 'pageId required' });
     const page = await storage.getPageById(pageId);

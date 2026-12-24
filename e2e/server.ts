@@ -36,6 +36,7 @@ const accountNames = [
   'new-page-conflict-e2e',
   'new-page-e2e',
   'new-page-recovery-e2e',
+  'percent-title-e2e',
   'new-page-mobile-e2e',
   'wrap-e2e',
   'parity-e2e',

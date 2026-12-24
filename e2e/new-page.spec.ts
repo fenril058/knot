@@ -327,3 +327,19 @@ test('リネームと複製で予約のタイトルを指定すると、送ら�
   expect(writes).toEqual([]);
   expect(await pageTitles(page, project)).toEqual(['Source']);
 });
+
+test('% を含むタイトルのページを作り、再読み込みしても同じページを開く', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'new-page-percent', 'percent-title-e2e');
+  for (const [title, path] of [['100%', '100%25'], ['%45', '%2545']] as const) {
+    await page.goto(`/${project}/new`);
+    await expect(page.locator('#editor-root .cm-content')).toBeFocused();
+    await page.keyboard.type(title);
+    await page.keyboard.press('Enter');
+    await page.keyboard.type(`body of ${title}`);
+    await expect(page.locator('#save-status')).toHaveText('保存済み');
+    await expect(page).toHaveURL(`/${project}/${path}`);
+    await page.reload();
+    await expect(page.locator('#editor-root')).toContainText(`body of ${title}`);
+  }
+  expect((await pageTitles(page, project)).toSorted()).toEqual(['%45', '100%']);
+});
