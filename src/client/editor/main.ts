@@ -202,6 +202,22 @@ function rememberEditor(baseKey: string): void {
   }
 }
 
+// ページの無いタイトルの画面で残した、この編集画面の記録（#445）。そのタイトルのページがほかで作られると、開き直した
+// 画面はページ ID を持つが、ページを作る前の記録はタイトルのキーに残っている。
+function ownTitleRecordKey(id: string): string | null {
+  return initialPageId === undefined ? null : `${pendingKey(title)}/editor:${id}`;
+}
+
+// 再読み込みの前の編集画面 ID。ページ ID の参照は、記録を消した後も残る。その記録が無く、タイトルのキーで編集していた
+// 記録が残っていれば、そちらを引き継ぐ。
+function previousEditor(baseKey: string): string | null {
+  const previous = sessionStorage.getItem(baseKey);
+  if (previous !== null && localStorage.getItem(`${baseKey}/editor:${previous}`) !== null) return previous;
+  const titleEditor = sessionStorage.getItem(pendingKey(title));
+  const titleRecordKey = titleEditor === null ? null : ownTitleRecordKey(titleEditor);
+  return titleRecordKey !== null && localStorage.getItem(titleRecordKey) !== null ? titleEditor : previous;
+}
+
 // 編集の開始に失敗すると、やり直すたびに呼ばれる。そのときの storageKey は前の回が持ち主の ID を付けたキーなので、
 // 元のキーは開いたページから求め直す（#177）。
 function initializeStorage(): void {
@@ -211,7 +227,7 @@ function initializeStorage(): void {
   try {
     const previous = navigation !== undefined && 'type' in navigation
       && (navigation.type === 'reload' || navigation.type === 'back_forward')
-      ? sessionStorage.getItem(baseKey)
+      ? previousEditor(baseKey)
       : null;
     hadEditorReference = previous !== null;
     if (previous !== null) editorId = previous;
@@ -227,6 +243,14 @@ function initializeStorage(): void {
 function readInitialPending(): EditorRecord | null {
   const record = readPending(storageKey);
   if (record !== null) return record;
+  const titleRecordKey = ownTitleRecordKey(editorId);
+  const titleRecord = titleRecordKey === null ? null : readPending(titleRecordKey);
+  if (titleRecordKey !== null && titleRecord !== null) {
+    // ページを作る前の記録のまま戻す。開いたページの ID を付けると、別のタイトルに書き換えた記録まで、開いたページ
+    // へのコミットになる。同じタイトルなら、ページを作るコミットの 409 からこのページに合わせる（#381）。
+    storageKey = titleRecordKey;
+    return titleRecord;
+  }
   const fallbackKeys = initialPageId === undefined
     ? [pendingKey(title), legacyPendingKey(title)]
     : [pendingKey(title, initialPageId), pendingKey(title), legacyPendingKey(title)];
@@ -249,13 +273,19 @@ function readInitialPending(): EditorRecord | null {
   return null;
 }
 
+// タイトルは /editor: を含みうるので、続きが編集画面 ID だけのキーに限る。
+function isRecordKeyOf(prefix: string, key: string): boolean {
+  return key.startsWith(prefix) && !key.slice(prefix.length).includes('/editor:');
+}
+
 async function chooseAvailableRecord(): Promise<EditorRecord | null> {
-  const baseKey = pendingKey(title, initialPageId);
+  // ページ ID を持つ画面でも、同じタイトルの、ページを作る前の記録を候補に出す（#445）。
+  const prefixes = [...new Set([pendingKey(title, initialPageId), pendingKey(title)])].map((baseKey) => `${baseKey}/editor:`);
   const available: Array<{ record: EditorRecord; texts: string[] }> = [];
   try {
     for (let index = 0; index < localStorage.length; index += 1) {
       const key = localStorage.key(index);
-      if (key === null || !key.startsWith(`${baseKey}/editor:`) || key === storageKey) continue;
+      if (key === null || key === storageKey || !prefixes.some((prefix) => isRecordKeyOf(prefix, key))) continue;
       const raw = localStorage.getItem(key);
       const record = raw === null ? null : parseEditorRecord(raw);
       if (record === null) continue;
@@ -593,9 +623,11 @@ async function restorePending(record: EditorRecord): Promise<Recovery | null> {
   });
   if (result.kind === 'ok') {
     let latest: Awaited<ReturnType<typeof fetchPage>> = null;
-    if (record.pageId !== undefined) {
+    // ページを作るコミットが実は届いていたときも、その後の編集を確かめる。
+    const committedPageId = record.pageId ?? result.pageId;
+    if (committedPageId !== undefined) {
       try {
-        latest = await fetchPage(project, title, record.pageId);
+        latest = await fetchPage(project, title, committedPageId);
       } catch (error) {
         console.error('failed to check the latest page after recovering a commit', error);
       }
@@ -973,7 +1005,14 @@ async function settleEdits(signal: AbortSignal): Promise<SettledPage> {
     }
     await executeEffects(engine.flush());
     renderStatus();
-    if (engine.status === 'saved') return { version: engine.confirmedVersion, title: engine.currentTitle };
+    if (engine.status === 'saved') {
+      // ページを作る前の記録を、ページのある画面で戻して別のタイトルで保存すると、編集中のページは開いたページでは
+      // なくなる（#445）。ページメニューは開いたページの ID を使うので、別のページの版とタイトルを渡さない。
+      if (initialPageId !== undefined && engine.pageId !== initialPageId) {
+        throw new Error('開いたときとは別のページを編集しています。再読み込みしてから、もう一度操作してください');
+      }
+      return { version: engine.confirmedVersion, title: engine.currentTitle };
+    }
     // タイトル行のために止めている保存は、待っても進まない。
     if (engine.status === 'dirty' && engine.blockingTitle !== undefined) {
       throw new Error('タイトル行のために保存できていない編集があります。タイトル行を直してから、もう一度操作してください');

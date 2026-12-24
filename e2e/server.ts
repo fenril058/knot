@@ -28,6 +28,7 @@ const accountNames = [
   'project-mobile-e2e',
   'project-form-e2e',
   'login-form-e2e',
+  'title-key-e2e',
   'recovery-e2e',
   'conflict-e2e',
   'direct-edit-e2e',
