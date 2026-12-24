@@ -139,3 +139,6 @@ projectName.addEventListener('input', () => {
   inputVersion += 1;
   clearError();
 });
+
+// server は、送信を処理できるようになる前に送られないように、ボタンを disabled で出す。
+createButton.disabled = false;

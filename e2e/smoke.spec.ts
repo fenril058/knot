@@ -28,6 +28,8 @@ test('プロジェクト一覧から作成の画面へ移って keyboard で作�
 
   const name = page.locator('#create-project-name');
   const error = page.locator('#create-project-error');
+  // 送信は script が動いてボタンを有効にしてから効く。
+  await expect(page.getByRole('button', { name: 'プロジェクトを作成' })).toBeEnabled();
   await name.focus();
   await page.keyboard.type('browser-created');
   await page.keyboard.press('Enter');
@@ -118,6 +120,28 @@ test('プロジェクト一覧から作成の画面へ移って keyboard で作�
 });
 
 // 作成の要求を中止しても、server で作成が確定していることがある。応答が届くまで次の要求を送らない（#112）。
+test('作成の画面の script が動く前に Enter を押しても、入力した名前を失わず、動いた後に送信できる', async ({ page }) => {
+  await loginE2eAccount(page, 'project-form-e2e');
+  const scriptGate = deferred();
+  await page.route('**/assets/build/new-project.js', async (route) => {
+    await scriptGate.promise;
+    await route.continue();
+  });
+  await page.goto('/projects/new', { waitUntil: 'commit' });
+  const name = page.locator('#create-project-name');
+  const button = page.getByRole('button', { name: 'プロジェクトを作成' });
+  // 作成されない名前を使い、送信を script が処理したことを入力エラーで確かめる。
+  await name.fill('a');
+  await name.press('Enter');
+
+  scriptGate.resolve();
+  await expect(button).toBeEnabled();
+  await expect(page).toHaveURL(/\/projects\/new$/);
+  await expect(name).toHaveValue('a');
+  await name.press('Enter');
+  await expect(page.locator('#create-project-error')).toContainText('2文字以上');
+});
+
 test('作成中に名前を変えても、作成が確定した後に別のプロジェクトを作らない', async ({ page }) => {
   await loginProjectE2e(page);
   await page.goto('/projects/new');

@@ -63,7 +63,8 @@ test('authenticated browser creates, edits, reloads and searches persistent cont
   await page.goto('/');
   await page.getByRole('link', { name: '新しいプロジェクト' }).click();
   await expect(page).toHaveURL('/projects/new');
-  await expect(page.locator('#create-project-name')).toBeVisible();
+  // 送信は script が動いてボタンを有効にしてから効く。
+  await expect(page.getByRole('button', { name: 'プロジェクトを作成' })).toBeEnabled();
   await page.locator('#create-project-name').fill(project);
   await page.locator('#create-project-name').press('Enter');
   await expect(page).toHaveURL(`/${project}`);
