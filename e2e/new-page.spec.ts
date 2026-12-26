@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loginE2eAccount, replaceEditorDocument, startEditing } from './helpers.ts';
+import { deferred, loginE2eAccount, replaceEditorDocument, startEditing } from './helpers.ts';
 
 // Cosense の「+」と同じく、新規作成はタイトルを聞かずに新規ページの画面（/:project/new）を開き、空のタイトル行から
 // 書き始める。最初の保存で、その時点のタイトル行のタイトルのページを作り、URL をそのタイトルへ置き換える（#436）。
@@ -165,19 +165,20 @@ test('タイトル行が . の間は保存せず理由を出し、ほかのタ�
 });
 
 // 止めた編集の回復記録を戻した直後も、エラーではなく止めた理由を出す（#438）。
-test('タイトル行が空のまま再読み込みすると、書いた本文を戻し、保存していない理由を出す', async ({ page }, testInfo) => {
+test('予約のタイトルのまま再読み込みすると、書いた本文を戻し、保存していない理由を出す', async ({ page }, testInfo) => {
   const project = await createProject(page, testInfo, 'new-page-reload', 'new-page-recovery-e2e');
   await page.goto(`/${project}/new`);
   await expect(page.locator('#editor-root .cm-content')).toBeFocused();
+  await page.keyboard.type('New');
   await page.keyboard.press('Enter');
   await page.keyboard.type('kept body');
   await waitLongerThanAutosave(page);
-  await expect(page.locator('#save-status')).toHaveText('タイトルを書くと保存します');
+  await expect(page.locator('#save-status')).toHaveText('「new」はタイトルに使えません');
 
   await page.reload();
 
-  await expect(page.locator('#editor-root .cm-line')).toHaveText(['', 'kept body']);
-  await expect(page.locator('#save-status')).toHaveText('タイトルを書くと保存します');
+  await expect(page.locator('#editor-root .cm-line')).toHaveText(['New', 'kept body']);
+  await expect(page.locator('#save-status')).toHaveText('「new」はタイトルに使えません');
   expect(await pageTitles(page, project)).toEqual([]);
 });
 
@@ -342,4 +343,145 @@ test('% を含むタイトルのページを作り、再読み込みしても同
     await expect(page.locator('#editor-root')).toContainText(`body of ${title}`);
   }
   expect((await pageTitles(page, project)).toSorted()).toEqual(['%45', '100%']);
+});
+
+// タイトル行を空のまま本文を書いたら、その行を離れたときに、本文の最初の行をタイトルにして保存する（#439）。
+async function openNewPage(page: Page, project: string): Promise<void> {
+  await page.goto(`/${project}/new`);
+  await expect(page.locator('#editor-root .cm-content')).toBeFocused();
+}
+
+test('タイトル行を空のまま本文を書いて行を離れると、本文の最初の行をタイトルにして保存する', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'body-title', 'body-title-e2e');
+  const commits = countCommits(page);
+  await openNewPage(page, project);
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type(' first');
+  await waitLongerThanAutosave(page);
+  // 打っている行にいる間は、打ちかけの字をタイトルにしない。
+  expect(commits.count()).toBe(0);
+  await page.keyboard.type(' line');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('second');
+
+  await expect(page.locator('#save-status')).toHaveText('保存済み');
+  await expect(page).toHaveURL(`/${project}/first_line`);
+  expect(await pageLines(page, project, 'first line')).toEqual(['first line', '', ' first line', ' second']);
+  expect(await pageTitles(page, project)).toEqual(['first line']);
+
+  // 写したタイトルは書き換えられ、本文の行とは連動しない。
+  await page.keyboard.press('ControlOrMeta+Home');
+  await page.keyboard.press('End');
+  await page.keyboard.type(' renamed');
+  await expect(page).toHaveURL(`/${project}/first_line_renamed`);
+  expect((await pageLines(page, project, 'first line renamed'))[2]).toBe(' first line');
+});
+
+test('写す字のページが既にあるときと、予約のタイトルのときは、番号を付けて保存する', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'body-title-number', 'body-title-e2e');
+  await createPageIn(page, project, 'Java', ['existing']);
+  // Late は、画面を開いた後にほかで作られる。
+  for (const [text, title] of [['Java', 'Java_2'], ['new', 'new_2'], ['Late', 'Late_2']] as const) {
+    await openNewPage(page, project);
+    if (text === 'Late') await createPageIn(page, project, 'Late', ['existing']);
+    await page.keyboard.press('Enter');
+    await page.keyboard.type(text);
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('mine');
+    await expect(page.locator('#save-status')).toHaveText('保存済み');
+    await expect(page).toHaveURL(`/${project}/${title}`);
+    expect(await pageLines(page, project, title)).toEqual([title, text, 'mine']);
+  }
+  expect(await pageLines(page, project, 'Java')).toEqual(['Java', 'existing']);
+  expect(await pageLines(page, project, 'Late')).toEqual(['Late', 'existing']);
+});
+
+test('タイトル行を空のまま画面を離れても保存し、次の新規ページで復元の候補に出さない', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'body-title-leave', 'body-title-e2e');
+  await openNewPage(page, project);
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('left behind');
+
+  await page.goto(`/${project}`);
+  await expect.poll(() => pageTitles(page, project)).toEqual(['left behind']);
+  expect(await pageLines(page, project, 'left behind')).toEqual(['left behind', 'left behind']);
+
+  await openNewPage(page, project);
+  await expect(page.locator('#recovery-dialog')).toBeHidden();
+  await expect(page.locator('#editor-root .cm-line')).toHaveText(['']);
+});
+
+test('タイトル行を空のまま再読み込みすると、作ったページの続きを編集できる', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'body-title-reload', 'body-title-e2e');
+  await openNewPage(page, project);
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('kept body');
+
+  await page.reload();
+
+  await expect(page.locator('#save-status')).toHaveText('保存済み');
+  await expect(page).toHaveURL(`/${project}/kept_body`);
+  await expect(page.locator('#editor-root .cm-line')).toHaveText(['kept body', 'kept body']);
+  expect(await pageTitles(page, project)).toEqual(['kept body']);
+});
+
+test('届かなかった新規ページの下書きは、次の新規ページで候補に出す', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'body-title-unsent', 'body-title-e2e');
+  // 候補に出たことを確かめて選ぶ。
+  await restoreUnansweredCreation(page, project);
+  await expect(page.locator('#save-status')).toHaveText('保存済み');
+  await expect(page).toHaveURL(`/${project}/Java`);
+  expect(await pageLines(page, project, 'Java')).toEqual(['Java', 'mine']);
+});
+
+test('長い本文の行からは、先頭だけをタイトルにして保存する', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'body-title-long', 'body-title-e2e');
+  await openNewPage(page, project);
+  await page.keyboard.press('Enter');
+  await page.keyboard.insertText('あ'.repeat(3000));
+  await page.keyboard.press('Enter');
+
+  await expect(page.locator('#save-status')).toHaveText('保存済み');
+  expect(await pageTitles(page, project)).toEqual(['あ'.repeat(100)]);
+  expect((await pageLines(page, project, 'あ'.repeat(100)))[1]).toBe('あ'.repeat(3000));
+});
+
+// 画面を離れるときに送ったコミットの 409 は受け取れない。戻したときの再送の 409 でも番号を付ける。
+test('本文から写したタイトルが既にあると、再読み込みで戻した後も番号を付けて保存する', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'body-title-restore', 'body-title-e2e');
+  await openNewPage(page, project);
+  await createPageIn(page, project, 'Java', ['existing']);
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Java');
+
+  await page.reload();
+
+  await expect(page.locator('#save-status')).toHaveText('保存済み');
+  await expect(page).toHaveURL(`/${project}/Java_2`);
+  expect(await pageLines(page, project, 'Java_2')).toEqual(['Java_2', 'Java']);
+  expect(await pageLines(page, project, 'Java')).toEqual(['Java', 'existing']);
+});
+
+test('番号を付け直しても、タイトル行のカーソルを動かさない', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'body-title-caret', 'body-title-e2e');
+  await openNewPage(page, project);
+  await createPageIn(page, project, 'Java', ['existing']);
+  const gate = deferred();
+  await page.route('**/commits', async (route) => {
+    await gate.promise;
+    await route.continue();
+  });
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Java');
+  const sent = page.waitForRequest('**/commits');
+  await page.keyboard.press('Enter');
+  await sent;
+  await page.keyboard.press('ControlOrMeta+Home');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  gate.resolve();
+  await expect(page.locator('#editor-root .cm-line').first()).toHaveText('Java_2');
+  await page.keyboard.type('-');
+  await expect(page.locator('#editor-root .cm-line').first()).toHaveText('Ja-va_2');
 });
