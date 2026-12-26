@@ -7,7 +7,7 @@ import { pinValue } from '../../core/pin.ts';
 import { titleLc } from '../../core/title.ts';
 import { BadCommitError, StorageError, UnknownPageError, type CommitResult } from '../../storage/types.ts';
 import type { ApplicationDeps } from '../application.ts';
-import { jsonError, pageToJson, resolveProject, safeDecode, type ApiEnv } from '../http.ts';
+import { jsonError, pageToJson, resolveProject, type ApiEnv } from '../http.ts';
 
 function isLineOp(op: unknown): op is LineOp {
   if (typeof op !== 'object' || op === null) return false;
@@ -57,8 +57,7 @@ export function registerWriteRoutes(app: Hono<ApiEnv>, deps: ApplicationDeps): v
   app.delete('/api/knot/pages/:project/:title', async (c) => {
     const project = await resolveProject(storage, c);
     if (!project) return jsonError(c, 404, 'not_found');
-    // title は route 形状と percent-encoding の検証にだけ使い、削除対象は body の pageId で識別する。
-    if (safeDecode(c.req.param('title')) === null) return jsonError(c, 404, 'not_found');
+    // title は route 形状にだけ使い、削除対象は body の pageId で識別する。
     const body = await readJson(c);
     if (
       !body || typeof body.pageId !== 'string' || body.pageId === '' ||
@@ -88,11 +87,10 @@ export function registerWriteRoutes(app: Hono<ApiEnv>, deps: ApplicationDeps): v
   });
 
   // ピン留め（#378）。プロジェクトのページ一覧は、ピン留めしたページを先頭に並べる。ページの本文と版は
-  // 変えない。title は route 形状と percent-encoding の検証にだけ使い、対象は body の pageId で識別する。
+  // 変えない。title は route 形状にだけ使い、対象は body の pageId で識別する。
   app.post('/api/knot/pages/:project/:title/pin', async (c) => {
     const project = await resolveProject(storage, c);
     if (!project) return jsonError(c, 404, 'not_found');
-    if (safeDecode(c.req.param('title')) === null) return jsonError(c, 404, 'not_found');
     const body = await readJson(c);
     if (!body || typeof body.pageId !== 'string' || body.pageId === '' || typeof body.pinned !== 'boolean') {
       return jsonError(c, 400, 'bad_request', { message: 'pageId and pinned required' });
@@ -107,8 +105,7 @@ export function registerWriteRoutes(app: Hono<ApiEnv>, deps: ApplicationDeps): v
   app.post('/api/knot/pages/:project/:title/rename', async (c) => {
     const project = await resolveProject(storage, c);
     if (!project) return jsonError(c, 404, 'not_found');
-    // title は route 形状と percent-encoding の検証にだけ使い、rename 対象は body の pageId で識別する。
-    if (safeDecode(c.req.param('title')) === null) return jsonError(c, 404, 'not_found');
+    // title は route 形状にだけ使い、rename 対象は body の pageId で識別する。
     const body = await readJson(c);
     if (
       !body || typeof body.pageId !== 'string' || body.pageId === '' ||
@@ -156,8 +153,7 @@ export function registerWriteRoutes(app: Hono<ApiEnv>, deps: ApplicationDeps): v
       return jsonError(c, 400, 'bad_request', { message: 'commitId, baseVersion, ops required' });
     }
 
-    const rawTitle = safeDecode(c.req.param('title'));
-    if (rawTitle === null) return jsonError(c, 404, 'not_found');
+    const rawTitle = c.req.param('title');
     const urlTitleLc = titleLc(rawTitle);
     const page = requestedPageId === undefined
       ? await storage.getPageByTitle(project.id, urlTitleLc)
@@ -216,8 +212,7 @@ export function registerWriteRoutes(app: Hono<ApiEnv>, deps: ApplicationDeps): v
       return jsonError(c, 400, 'bad_request', { message: 'pageId required for existing page' });
     }
 
-    const rawTitle = safeDecode(c.req.param('title'));
-    if (rawTitle === null) return jsonError(c, 404, 'not_found');
+    const rawTitle = c.req.param('title');
     try {
       const result = await storage.replacePageText({
         projectId: project.id,
