@@ -6,6 +6,7 @@ import type { RebaseConflict, RebaseLineState } from '../../core/rebase.ts';
 import { titleLc, pageHref } from '../../core/title.ts';
 import { knownPageMap, presentationLines, type KnownPage, type PresentedLine } from '../../render/presentation.ts';
 import { fetchPage, postCommit, uploadFile } from './api.ts';
+import { availableTitle, bodyTitle, isTitleFromBody } from './bodyTitle.ts';
 import {
   clickTarget,
   lineElements,
@@ -278,6 +279,21 @@ function isRecordKeyOf(prefix: string, key: string): boolean {
   return key.startsWith(prefix) && !key.slice(prefix.length).includes('/editor:');
 }
 
+// ページを作るコミットが、応答を受け取る前に画面を離れただけで、サーバには届いていたか。届いていて、その後の編集も
+// 無い記録は、復元しても書いた字は増えないので候補に出さない（#439）。確かめられないときは候補に出す。
+async function isLandedCreation(record: EditorRecord, texts: readonly string[]): Promise<boolean> {
+  if (record.kind !== undefined || record.pageId !== undefined || record.baseVersion !== 0) return false;
+  const committed = expectedTexts({ ...record, draftTexts: undefined });
+  if (committed.length !== texts.length || committed.some((text, index) => text !== texts[index])) return false;
+  const inserted = new Set(record.ops.flatMap((op) => (op.type === 'insert' ? [op.id] : [])));
+  try {
+    const page = await fetchPage(project, record.title);
+    return page !== null && page.snapshot.lines.some(({ id }) => inserted.has(id));
+  } catch {
+    return false;
+  }
+}
+
 async function chooseAvailableRecord(): Promise<EditorRecord | null> {
   // ページ ID を持つ画面でも、同じタイトルの、ページを作る前の記録を候補に出す（#445）。
   const prefixes = [...new Set([pendingKey(title, initialPageId), pendingKey(title)])].map((baseKey) => `${baseKey}/editor:`);
@@ -303,10 +319,12 @@ async function chooseAvailableRecord(): Promise<EditorRecord | null> {
     storageWarning = STORAGE_WARNING;
     return null;
   }
-  if (available.length === 0) return null;
+  const landed = await Promise.all(available.map(({ record, texts }) => isLandedCreation(record, texts)));
+  const candidates = available.filter((_, index) => landed[index] !== true);
+  if (candidates.length === 0) return null;
 
   let selected: EditorRecord | null = null;
-  const items = available.map(({ record, texts }) => {
+  const items = candidates.map(({ record, texts }) => {
     const item = document.createElement('li');
     const button = document.createElement('button');
     button.type = 'button';
@@ -481,6 +499,39 @@ function textsAfterEffects(
   }).map(({ text }) => text);
 }
 
+// 新規ページの画面で、タイトル行を空のまま本文を書いたら、書いた行を離れたときに、その字をタイトル行へ写す（#439）。
+// Cosense は打っている間もタイトルを付けて変えるが、knot では打ちかけの字がリネームの履歴に残るので、行を離れるまで待つ。
+// カーソルがタイトル行にある間は、これからタイトルを書くところかもしれないので写さない。
+const takenTitleLcs = new Set(knownPages.map((page) => titleLc(page.title)));
+let filledTitle: { base: string; text: string } | undefined;
+
+function fillTitleFromBody(leavingPage = false): void {
+  if (!newPage || view.composing) return;
+  const blocking = engine.blockingTitle;
+  if (blocking === 'exists' && filledTitle?.text === engine.titleLine) {
+    // 画面を開いた後に、同じタイトルのページがほかで作られていた。利用者が選んだタイトルではないので、番号を変えて送る。
+    takenTitleLcs.add(titleLc(filledTitle.text));
+  } else if (blocking === 'empty') {
+    const body = bodyTitle(view.state.doc.toString().split('\n'));
+    if (body === undefined) return;
+    const caretLine = view.state.doc.lineAt(view.state.selection.main.head).number;
+    if (!leavingPage && view.hasFocus && (caretLine === 1 || caretLine === body.lineNumber)) return;
+    filledTitle = { base: body.text, text: '' };
+  } else {
+    return;
+  }
+  filledTitle = { base: filledTitle.base, text: availableTitle(filledTitle.base, takenTitleLcs) };
+  // 番号を付け直すときにタイトル行のカーソルを動かさないよう、変わる字だけを差し替える。
+  const current = view.state.doc.line(1).text;
+  let same = 0;
+  while (same < current.length && current[same] === filledTitle.text[same]) same += 1;
+  view.dispatch({
+    changes: { from: same, to: current.length, insert: filledTitle.text.slice(same) },
+    // 利用者の入力ではないので、undo で戻す対象にしない。
+    annotations: Transaction.addToHistory.of(false),
+  });
+}
+
 async function executeEffects(effects: readonly SyncEffect[], keepalive = false): Promise<void> {
   // Persist before awaiting the network so pagehide can always recover the inflight commit.
   let persistenceAttempted = false;
@@ -505,6 +556,7 @@ async function executeEffects(effects: readonly SyncEffect[], keepalive = false)
       if (timer !== undefined) window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         timer = undefined;
+        fillTitleFromBody();
         void executeEffects(engine.flush());
         renderStatus();
       }, SAVE_DELAY_MS);
@@ -551,6 +603,7 @@ async function executeEffects(effects: readonly SyncEffect[], keepalive = false)
       syncEditorLocation(previousTitle);
       statusMessage = undefined;
       await executeEffects(nextEffects, keepalive);
+      fillTitleFromBody();
     } else if (result.kind === 'network') {
       await executeEffects(engine.ackFailure(), keepalive);
     } else {
@@ -827,6 +880,9 @@ async function start(initialTarget?: InitialEditTarget): Promise<void> {
   syncEditorLocation(title);
   const initialLines = recovery?.texts
     ?? (page === null ? [title] : page.snapshot.lines.map(({ text }) => text));
+  // 画面を離れる前に写したタイトルは、戻した後の 409 でも番号を付け直せるようにする。
+  const restoredBody = recovery === null || !isTitleFromBody(initialLines) ? undefined : bodyTitle(initialLines);
+  filledTitle = restoredBody === undefined ? undefined : { base: restoredBody.text, text: initialLines[0] ?? '' };
   // 未保存の変更があると doc は recovery.texts になる一方、行 ID はサーバ確定行から引くため、
   // 未保存の行挿入がある場合は click した行とずれる。契約が「可能な限り対応行」なので許容する。
   const initialLineNumber = initialTarget === undefined
@@ -927,6 +983,10 @@ async function start(initialTarget?: InitialEditTarget): Promise<void> {
         void executeEffects(engine.bufferChanged(update.state.doc.toString().split('\n')));
         renderStatus();
       }),
+      // 更新の処理中は次の変更を送れないので、終わってから写す。
+      EditorView.updateListener.of((update) => {
+        if (newPage && (update.docChanged || update.selectionSet || update.focusChanged)) queueMicrotask(() => fillTitleFromBody());
+      }),
     ],
   });
   // 未保存の編集を戻したときは、編集を始めた時点のタイトル行が、サーバの描いたタイトルと違うことがある。
@@ -975,6 +1035,7 @@ async function start(initialTarget?: InitialEditTarget): Promise<void> {
 }
 
 function flushOnExit(): void {
+  fillTitleFromBody(true);
   if (timer !== undefined) window.clearTimeout(timer);
   timer = undefined;
   void executeEffects(engine.flush(), true);
