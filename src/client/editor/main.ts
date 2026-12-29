@@ -608,7 +608,13 @@ async function executeEffects(effects: readonly SyncEffect[], keepalive = false)
     } else if (result.kind === 'network') {
       await executeEffects(engine.ackFailure(), keepalive);
     } else {
-      await executeEffects(engine.ackBad(), keepalive);
+      await executeEffects(engine.ackBad(result), keepalive);
+      // 送信中に直した内容をこれから送るので、直す前の内容の失敗は出さない。
+      if (engine.status === 'dirty') {
+        statusMessage = undefined;
+        renderStatus();
+        return;
+      }
       statusMessage = result.message === 'first line must match the URL title'
         ? 'タイトル行が URL と一致しません'
         : result.message.startsWith(RESERVED_TITLE_ERROR_PREFIX)
@@ -721,8 +727,9 @@ async function restorePending(record: EditorRecord): Promise<Recovery | null> {
     };
   }
   if (result.kind === 'bad') {
-    statusMessage = `前回の未保存の編集を自動反映できませんでした: ${result.message}`;
-    return { engine: restored, effects: restored.ackBad(), texts: expectedTexts(record) };
+    const effects = restored.ackBad(result);
+    if (restored.status !== 'dirty') statusMessage = `前回の未保存の編集を自動反映できませんでした: ${result.message}`;
+    return { engine: restored, effects, texts: expectedTexts(record) };
   }
   // 元の PendingRecord を inflight のまま復元する。network 時の再送が同じ commitId・同じ ops
   // になり（冪等）、元のコミットが実は届いていた場合も重複適用にならない。

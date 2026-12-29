@@ -24,7 +24,7 @@ export function isReservedTitleChange(newTitle: string, currentTitle: string | u
   return currentTitle === undefined || titleLc(currentTitle) !== titleLc(newTitle);
 }
 
-// タイトルを newTitle にする書き込みを、長すぎるために拒むか。上限より前からある長いタイトルのページ（import したものを
+// タイトル行を newTitle にする書き込みを、長すぎるために拒むか。currentTitle は書き込む前のタイトル行。上限より前からある長いタイトルのページ（import したものを
 // 含む）は、タイトルを変えない編集だけ許す。照合して同じタイトルでも長さは変わりうるので、titleLc では比べない。
 export function isTooLongTitleChange(newTitle: string, currentTitle: string | undefined): boolean {
   return newTitle.length > MAX_TITLE_LENGTH && newTitle !== currentTitle;

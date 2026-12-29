@@ -376,13 +376,13 @@ void test('長すぎるタイトルの間は送らず、上限までのタイト
   }
 });
 
-void test('送信中に書き換えていれば、再送しない失敗の後に、書き換えた内容を新しいコミットで送る（#458）', () => {
+void test('適用されていない失敗なら、送信中に書き換えた内容を新しいコミットで送る（#458）', () => {
   const sync = newPageEngine('');
   sync.bufferChanged(['First', 'body']);
   const first = effect(sync.flush(), 'send');
   sync.bufferChanged(['Fixed', 'body']);
 
-  const effects = sync.ackBad();
+  const effects = sync.ackBad({ neverApplied: true });
 
   assert.equal(sync.status, 'dirty');
   assert.notEqual(effect(effects, 'schedule'), undefined);
@@ -392,9 +392,25 @@ void test('送信中に書き換えていれば、再送しない失敗の後に
   assert.notEqual(second?.commit.commitId, first?.commit.commitId);
 
   // 書き換えていなければ、同じ内容を送り直さない。
-  sync.ackBad();
+  sync.ackBad({ neverApplied: true });
   assert.equal(sync.status, 'error');
   assert.deepEqual(sync.flush(), []);
+});
+
+void test('適用されたかもしれないコミットが失敗したら、行の二重の挿入を避けて、自動では作り直さない（#458）', () => {
+  const sync = engine([line('title', 'T')]);
+  sync.bufferChanged(['T', 'one']);
+  assert.notEqual(effect(sync.flush(), 'send'), undefined);
+  sync.ackFailure();
+  sync.bufferChanged(['T', 'one', 'two']);
+
+  const effects = sync.ackBad();
+
+  assert.equal(effect(effects, 'schedule'), undefined);
+  assert.equal(sync.status, 'error');
+  assert.deepEqual(sync.flush(), []);
+  const record = effect(effects, 'persist')?.record;
+  assert.deepEqual(record?.kind === 'unsaved-draft' ? record.texts : undefined, ['T', 'one', 'two']);
 });
 
 void test('上限より前からある長いタイトルのページは、タイトルを変えない編集を止めない', () => {

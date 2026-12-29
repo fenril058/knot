@@ -383,7 +383,9 @@ export class SyncEngine {
     return [{ type: 'schedule' }];
   }
 
-  ackBad(): SyncEffect[] {
+  // neverApplied は、送信中のコミットが適用されていないと言い切れるとき。適用されていて応答だけを失ったコミットを
+  // 新しい commitId と行 ID で作り直すと、同じ行を二重に挿入する。
+  ackBad({ neverApplied = false }: { neverApplied?: boolean } = {}): SyncEffect[] {
     if (this.#inflight === null) return [];
     const editedSinceSent = !sameTexts(this.#inflight.expectedLines, this.#buffer);
     this.#inflight = null;
@@ -399,7 +401,7 @@ export class SyncEngine {
     }
     this.#unsavedDraftStored = true;
     // 送信中に書き換えていれば、失敗したのは今の内容ではない。書き換えた内容は新しいコミットで送る（#458）。
-    if (editedSinceSent) {
+    if (neverApplied && editedSinceSent) {
       this.#status = 'dirty';
       return [
         { type: 'replace-document', texts: [...this.#buffer] },

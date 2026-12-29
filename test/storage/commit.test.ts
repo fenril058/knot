@@ -35,6 +35,31 @@ void test('SQLite は、上限より長いタイトルになる書き込みを�
   await assertLongTitleContract(storage, project.id, 'u');
 });
 
+void test('import したページのタイトルとタイトル行の表記が違っても、長いタイトル行を変えない編集と削除は通す（#458）', async () => {
+  const { storage, project } = await setup();
+  const stamp = { created: 1, updated: 1, actorId: 'u' };
+  for (const [id, letter] of [['edited', 'a'], ['deleted', 'b']] as const) {
+    await storage.importPage({
+      projectId: project.id,
+      page: { id, title: letter.repeat(501), created: 1, updated: 1 },
+      lines: [
+        { id: `${id}-title`, text: letter.toUpperCase().repeat(501), ...stamp },
+        { id: `${id}-body`, text: 'body', ...stamp },
+      ],
+      actorId: 'u', now: 1, onConflict: 'skip',
+    });
+  }
+  const edited = await storage.getPageByTitle(project.id, 'a'.repeat(501));
+  assert.equal((await storage.commit({
+    projectId: project.id, pageId: edited!.id, commitId: 'edit-imported', baseVersion: edited!.version,
+    ops: [{ type: 'update', id: edited!.lines[1]!.id, text: 'edited' }], actorId: 'u', now: 10,
+  })).kind, 'applied');
+  const deleted = await storage.getPageByTitle(project.id, 'b'.repeat(501));
+  assert.equal((await storage.deletePage({
+    projectId: project.id, pageId: deleted!.id, baseVersion: deleted!.version, actorId: 'u', now: 10,
+  })).kind, 'applied');
+});
+
 void test('本文の置き換えでも、タイトルが new になるページは作らず、既存ページのタイトルも new にしない（#436）', async () => {
   const { storage, project } = await setup();
   await assert.rejects(storage.replacePageText({

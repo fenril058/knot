@@ -45,15 +45,8 @@ export async function fetchPage(
   return { id: page.id, title: page.title, snapshot: toSnapshot(page) };
 }
 
-// 失敗の応答の本文。JSON でなければ空とする。読んでいる途中で通信が切れたときは例外のままにし、通信の失敗として扱う。
-async function readFailure(response: Response): Promise<unknown> {
-  try {
-    return await response.json() ?? {};
-  } catch (error) {
-    if (error instanceof SyntaxError) return {};
-    throw error;
-  }
-}
+// URL とヘッダの上限（Node.js の既定と Cloudflare Workers はどちらも 16 KB）。
+const URL_LIMIT = 16 * 1024;
 
 export async function postCommit(
   project: string,
@@ -63,22 +56,29 @@ export async function postCommit(
 ): Promise<
   | { kind: 'ok'; version: number; pageId?: string }
   | { kind: 'conflict'; page: { id: string; version: number; title: string; lines: Line[] } }
-  | { kind: 'bad'; message: string }
+  // neverApplied: このコミットは、前の送信も含めて適用されていないと言い切れる。
+  | { kind: 'bad'; message: string; neverApplied: boolean }
   | { kind: 'network' }
 > {
   try {
-    const response = await fetch(commitPath(project, title), {
+    const path = commitPath(project, title);
+    const response = await fetch(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Knot-Client': 'editor' },
       body: JSON.stringify(commit),
       keepalive: opts?.keepalive,
     });
-    // 5xx はネットワーク断と同じく復帰可能扱い（同じ commitId で再送する）。408 と 429 も、時間をおくと成功しうる。
-    if (response.status >= 500 || response.status === 408 || response.status === 429) return { kind: 'network' };
-    // ほかの 4xx は、同じ要求を送り直しても成功しない。knot に届く前に返る 431 などは本文が JSON でないので、読めない
-    // ことを通信の失敗と取り違えて再送し続けないようにする（#458）。
+    // 5xx はネットワーク断と同じく復帰可能扱い（同じ commitId で再送する）
+    if (response.status >= 500) return { kind: 'network' };
+    // URL が長すぎるときの失敗を通信の失敗と取り違えると、タイトルを直しても元のコミットを再送し続ける（#458）。
+    // ページを作るコミットで、URL だけで上限を超えていれば、前の送信も届いていない。ほかの読めない 4xx（Cookie が
+    // 増えたときの 431 など）は、前の送信が適用されていて応答だけを失ったのかもしれないので、同じ commitId で再送する。
+    const creating = commit.pageId === undefined && commit.baseVersion === 0;
+    if (creating && (response.status === 414 || response.status === 431) && path.length > URL_LIMIT) {
+      return { kind: 'bad', message: `HTTP ${response.status}`, neverApplied: true };
+    }
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    const body = await (response.ok ? response.json() : readFailure(response)) as {
+    const body = await response.json() as {
       version?: number;
       pageId?: string;
       message?: string;
@@ -97,7 +97,7 @@ export async function postCommit(
       // リベースと再送の対象は reason 'version' だけ（storage/types.ts の契約）。
       // reason 'title' の page はタイトルを占有している別ページなので、リベースに使ってはならない。
       if (body.reason !== 'version') {
-        return { kind: 'bad', message: 'そのタイトルのページは既に存在します' };
+        return { kind: 'bad', message: 'そのタイトルのページは既に存在します', neverApplied: false };
       }
       const snapshot = toSnapshot(body.page);
       return {
@@ -105,7 +105,7 @@ export async function postCommit(
         page: { id: body.page.id, version: snapshot.version, title: body.page.title, lines: snapshot.lines },
       };
     }
-    return { kind: 'bad', message: body.message ?? `HTTP ${response.status}` };
+    return { kind: 'bad', message: body.message ?? `HTTP ${response.status}`, neverApplied: false };
   } catch {
     return { kind: 'network' };
   }

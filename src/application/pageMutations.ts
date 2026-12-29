@@ -123,8 +123,9 @@ function prepareCommit(
   if (isReservedTitleChange(newTitle, current?.title)) {
     throw new BadCommitError(`reserved title: ${newTitle}`);
   }
-  // 長すぎるタイトルのページは、URL の上限を超えて開けなくなる（#458）。
-  if (isTooLongTitleChange(newTitle, current?.title)) {
+  // 長すぎるタイトルのページは、URL の上限を超えて開けなくなる（#458）。import したページはタイトルとタイトル行の
+  // 表記が違うことがあるので、エディタと同じくタイトル行と比べる。
+  if (!deleted && isTooLongTitleChange(newTitle, current?.lines[0]?.text)) {
     throw new BadCommitError(`title too long: at most ${MAX_TITLE_LENGTH} characters`);
   }
   const after: PageSnapshot = {
