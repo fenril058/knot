@@ -485,3 +485,60 @@ test('番号を付け直しても、タイトル行のカーソルを動かさ�
   await page.keyboard.type('-');
   await expect(page.locator('#editor-root .cm-line').first()).toHaveText('Ja-va_2');
 });
+
+// 送り直しても成功しない応答を通信の失敗と取り違えると、タイトルを直しても元のコミットの再送が続く（#458）。
+test('長すぎるタイトルは保存せず理由を出し、短くすると保存する', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'long-title', 'long-title-e2e');
+  const commits = countCommits(page);
+  await openNewPage(page, project);
+  await page.keyboard.insertText('あ'.repeat(2000));
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('body');
+  await waitLongerThanAutosave(page);
+  await expect(page.locator('#save-status')).toHaveText('タイトルが長すぎます（500 文字まで）');
+  expect(commits.count()).toBe(0);
+
+  // 長い行は折り返すので、End では行の終わりまで選べない。
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('Short');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('body');
+
+  await expect(page.locator('#save-status')).toHaveText('保存済み');
+  await expect(page).toHaveURL(`/${project}/Short`);
+  expect(await pageLines(page, project, 'Short')).toEqual(['Short', 'body']);
+});
+
+test('サーバが 431 を返すと再送を止め、タイトルを直すと保存する', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'title-431', 'long-title-e2e');
+  await page.route('**/commits', (route) => route.fulfill({ status: 431, body: '' }));
+  const commits = countCommits(page);
+  await openNewPage(page, project);
+  await page.keyboard.type('First');
+  await expect(page.locator('#save-status')).toHaveText('エラー: HTTP 431');
+  await waitLongerThanAutosave(page);
+  await waitLongerThanAutosave(page);
+  expect(commits.count()).toBe(1);
+
+  await page.unroute('**/commits');
+  await page.keyboard.type(' fixed');
+  await expect(page.locator('#save-status')).toHaveText('保存済み');
+  expect(await pageTitles(page, project)).toEqual(['First fixed']);
+});
+
+test('ページ操作のリネームと複製でも、長すぎるタイトルは送らずに理由を出す', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'long-title-menu', 'long-title-e2e');
+  await createPageIn(page, project, 'Source', ['body']);
+  await page.goto(`/${project}/Source`);
+  for (const operation of ['rename', 'duplicate']) {
+    await page.locator('summary[aria-label="ページの操作"]').click();
+    await page.locator(`#${operation}-button`).click();
+    const dialog = page.locator(`#${operation}-dialog`);
+    await page.locator(`#${operation}-title`).fill('あ'.repeat(501));
+    await dialog.locator('button[type="submit"]').click();
+    await expect(dialog).toContainText('タイトルが長すぎます（500 文字まで）');
+    await dialog.locator('[data-dialog-close]').click();
+    await page.reload();
+  }
+  expect(await pageTitles(page, project)).toEqual(['Source']);
+});

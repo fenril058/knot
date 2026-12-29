@@ -38,6 +38,7 @@ const accountNames = [
   'new-page-e2e',
   'new-page-recovery-e2e',
   'body-title-e2e',
+  'long-title-e2e',
   'percent-title-e2e',
   'new-page-mobile-e2e',
   'wrap-e2e',

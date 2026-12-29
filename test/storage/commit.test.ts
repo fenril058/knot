@@ -4,6 +4,7 @@ import { makeStorage } from '../helpers/storage.ts';
 import { BadCommitError } from '../../src/storage/types.ts';
 import { opsHash } from '../../src/storage/hash.ts';
 import type { LineOp } from '../../src/core/ops.ts';
+import { assertLongTitleContract } from '../helpers/longTitleContract.ts';
 import { assertReservedTitleContract, isReservedTitleError } from '../helpers/reservedTitleContract.ts';
 
 void test('opsHash はキー順に依存しない決定的ハッシュ', () => {
@@ -27,6 +28,11 @@ async function setup() {
 void test('SQLite は、照合して予約のタイトル（new、.、..）になる書き込みを拒否する（#436）', async () => {
   const { storage, project } = await setup();
   await assertReservedTitleContract(storage, project.id, 'u');
+});
+
+void test('SQLite は、上限より長いタイトルになる書き込みを拒否する（#458）', async () => {
+  const { storage, project } = await setup();
+  await assertLongTitleContract(storage, project.id, 'u');
 });
 
 void test('本文の置き換えでも、タイトルが new になるページは作らず、既存ページのタイトルも new にしない（#436）', async () => {

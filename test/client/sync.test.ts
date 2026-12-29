@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { ChangeSet, EditorSelection, EditorState } from '@codemirror/state';
 import { applyOps } from '../../src/core/apply.ts';
 import { type Line } from '../../src/core/ops.ts';
+import { MAX_TITLE_LENGTH } from '../../src/core/title.ts';
 import { mapSelectionByLineId } from '../../src/client/editor/documentChanges.ts';
 import {
   type EditorRecord,
@@ -361,6 +362,47 @@ void test('タイトル行が . か .. の間は、ページを作る保存も�
     assert.equal(existing.blockingTitle, 'reserved', title);
     assert.equal(effect(existing.flush(), 'send'), undefined, title);
   }
+});
+
+void test('長すぎるタイトルの間は送らず、上限までのタイトルにすると送る（#458）', () => {
+  const longest = 'あ'.repeat(MAX_TITLE_LENGTH);
+  for (const sync of [newPageEngine(''), engine([line('title', 'Old'), line('body', 'body')])]) {
+    sync.bufferChanged([`${longest}い`, 'body']);
+    assert.equal(sync.blockingTitle, 'too-long');
+    assert.equal(effect(sync.flush(), 'send'), undefined);
+    sync.bufferChanged([longest, 'body']);
+    assert.equal(sync.blockingTitle, undefined);
+    assert.notEqual(effect(sync.flush(), 'send'), undefined);
+  }
+});
+
+void test('送信中に書き換えていれば、再送しない失敗の後に、書き換えた内容を新しいコミットで送る（#458）', () => {
+  const sync = newPageEngine('');
+  sync.bufferChanged(['First', 'body']);
+  const first = effect(sync.flush(), 'send');
+  sync.bufferChanged(['Fixed', 'body']);
+
+  const effects = sync.ackBad();
+
+  assert.equal(sync.status, 'dirty');
+  assert.notEqual(effect(effects, 'schedule'), undefined);
+  assert.deepEqual(effect(effects, 'persist')?.record?.kind, 'unsaved-draft');
+  const second = effect(sync.flush(), 'send');
+  assert.equal(second?.title, 'Fixed');
+  assert.notEqual(second?.commit.commitId, first?.commit.commitId);
+
+  // 書き換えていなければ、同じ内容を送り直さない。
+  sync.ackBad();
+  assert.equal(sync.status, 'error');
+  assert.deepEqual(sync.flush(), []);
+});
+
+void test('上限より前からある長いタイトルのページは、タイトルを変えない編集を止めない', () => {
+  const title = 'あ'.repeat(MAX_TITLE_LENGTH + 1);
+  const sync = engine([line('title', title), line('body', 'body')]);
+  sync.bufferChanged([title, 'edited']);
+  assert.equal(sync.blockingTitle, undefined);
+  assert.equal(effect(sync.flush(), 'send')?.commit.ops.length, 1);
 });
 
 void test('予約より前からある new のページは、大文字小文字の書き換えは送り、ほかの予約のタイトルへの書き換えは送らない', () => {

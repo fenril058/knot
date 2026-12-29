@@ -3,7 +3,7 @@ import { alignLines, diffLines } from '../../core/diff.ts';
 import { ulid } from '../../core/id.ts';
 import { type Line, type LineOp } from '../../core/ops.ts';
 import { rebase, type RebaseConflict } from '../../core/rebase.ts';
-import { isReservedTitleChange, titleLc } from '../../core/title.ts';
+import { isReservedTitleChange, isTooLongTitleChange, titleLc } from '../../core/title.ts';
 import { documentChanges, type DocumentChange } from './documentChanges.ts';
 
 export type Snapshot = { version: number; lines: Line[] };
@@ -71,7 +71,7 @@ type SyncStatus = 'saved' | 'saving' | 'dirty' | 'conflict' | 'error';
 // タイトル行の字のために保存を止めている理由（#436）。empty はページを作る前のタイトル行が空のとき、reserved は
 // タイトル行が予約のタイトル（new、.、..。core/title.ts）のとき、exists はページを作る前のタイトル行のページが
 // 既にあるとき（ページを作るコミットの 409 で知る）。どれも送らずにタイトル行の書き換えを待つ。
-export type BlockingTitle = 'empty' | 'reserved' | 'exists';
+export type BlockingTitle = 'empty' | 'reserved' | 'too-long' | 'exists';
 
 export class SyncEngine {
   readonly #userId: string;
@@ -200,6 +200,7 @@ export class SyncEngine {
     if (this.#creating() && title.trim() === '') return 'empty';
     // 予約する前からある new のページは、照合して同じタイトルのままの編集を止めない。サーバも止めない。
     if (isReservedTitleChange(title, this.#confirmed.lines[0]?.text)) return 'reserved';
+    if (isTooLongTitleChange(title, this.#confirmed.lines[0]?.text)) return 'too-long';
     if (this.#creating() && this.#existingTitle !== undefined && titleLc(title) === titleLc(this.#existingTitle)) {
       return 'exists';
     }
@@ -384,6 +385,7 @@ export class SyncEngine {
 
   ackBad(): SyncEffect[] {
     if (this.#inflight === null) return [];
+    const editedSinceSent = !sameTexts(this.#inflight.expectedLines, this.#buffer);
     this.#inflight = null;
     this.#retryPending = false;
     this.#recordDirty = false;
@@ -395,8 +397,17 @@ export class SyncEngine {
         { type: 'persist', record: this.#conflictDraft() },
       ];
     }
-    this.#blockedDraft = true;
     this.#unsavedDraftStored = true;
+    // 送信中に書き換えていれば、失敗したのは今の内容ではない。書き換えた内容は新しいコミットで送る（#458）。
+    if (editedSinceSent) {
+      this.#status = 'dirty';
+      return [
+        { type: 'replace-document', texts: [...this.#buffer] },
+        { type: 'persist', record: this.#unsavedDraft() },
+        { type: 'schedule' },
+      ];
+    }
+    this.#blockedDraft = true;
     this.#status = 'error';
     return [
       { type: 'replace-document', texts: [...this.#buffer] },

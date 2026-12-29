@@ -45,6 +45,16 @@ export async function fetchPage(
   return { id: page.id, title: page.title, snapshot: toSnapshot(page) };
 }
 
+// 失敗の応答の本文。JSON でなければ空とする。読んでいる途中で通信が切れたときは例外のままにし、通信の失敗として扱う。
+async function readFailure(response: Response): Promise<unknown> {
+  try {
+    return await response.json() ?? {};
+  } catch (error) {
+    if (error instanceof SyntaxError) return {};
+    throw error;
+  }
+}
+
 export async function postCommit(
   project: string,
   title: string,
@@ -63,10 +73,12 @@ export async function postCommit(
       body: JSON.stringify(commit),
       keepalive: opts?.keepalive,
     });
-    // 5xx はネットワーク断と同じく復帰可能扱い（同じ commitId で再送する）
-    if (response.status >= 500) return { kind: 'network' };
+    // 5xx はネットワーク断と同じく復帰可能扱い（同じ commitId で再送する）。408 と 429 も、時間をおくと成功しうる。
+    if (response.status >= 500 || response.status === 408 || response.status === 429) return { kind: 'network' };
+    // ほかの 4xx は、同じ要求を送り直しても成功しない。knot に届く前に返る 431 などは本文が JSON でないので、読めない
+    // ことを通信の失敗と取り違えて再送し続けないようにする（#458）。
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    const body = await response.json() as {
+    const body = await (response.ok ? response.json() : readFailure(response)) as {
       version?: number;
       pageId?: string;
       message?: string;

@@ -3,7 +3,7 @@ import { ChangeSet, Transaction } from '@codemirror/state';
 import { keymap, EditorView } from '@codemirror/view';
 import { applyOps } from '../../core/apply.ts';
 import type { RebaseConflict, RebaseLineState } from '../../core/rebase.ts';
-import { titleLc, pageHref } from '../../core/title.ts';
+import { MAX_TITLE_LENGTH, titleLc, pageHref } from '../../core/title.ts';
 import { knownPageMap, presentationLines, type KnownPage, type PresentedLine } from '../../render/presentation.ts';
 import { fetchPage, postCommit, uploadFile } from './api.ts';
 import { availableTitle, bodyTitle, isTitleFromBody } from './bodyTitle.ts';
@@ -367,6 +367,7 @@ function renderStatus(): void {
   const blockingLabels = {
     empty: 'タイトルを書くと保存します',
     reserved: reservedTitleMessage(engine.titleLine),
+    'too-long': `タイトルが長すぎます（${MAX_TITLE_LENGTH} 文字まで）`,
     exists: `「${engine.titleLine}」というページは既にあります`,
   } as const;
   saveStatus.hidden = false;
