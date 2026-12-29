@@ -1,5 +1,13 @@
 import { ulid } from '../../core/id.ts';
-import { encodeTitleForUrl, isReservedTitle, isReservedTitleChange, pageHref, titleLc } from '../../core/title.ts';
+import {
+  encodeTitleForUrl,
+  isReservedTitle,
+  isReservedTitleChange,
+  isTooLongTitleChange,
+  MAX_TITLE_LENGTH,
+  pageHref,
+  titleLc,
+} from '../../core/title.ts';
 import { requestSettledPage, type SettledPage } from '../editSession.ts';
 import { historyRows, parseHistoryCommits, replayHistory, restoreOps, sameBodyAsLatest, type HistoryVersion } from './history.ts';
 import { duplicateOps } from './ops.ts';
@@ -10,6 +18,9 @@ type DialogElements = { dialog: HTMLDialogElement; form: HTMLFormElement; error:
 function reservedTitleMessage(title: string): string {
   return `「${titleLc(title)}」はタイトルに使えません。別のタイトルを指定してください`;
 }
+
+// サーバも拒否するが、複製は新しいタイトルを URL に入れて送るので、届く前に失敗しうる（#458）。
+const LONG_TITLE_MESSAGE = `タイトルが長すぎます（${MAX_TITLE_LENGTH} 文字まで）`;
 
 // 呼び出し側が指定した型へ無検査で化けないよう、コンストラクタを受け取って実際に検証する。
 function requireElement<T extends Element>(selector: string, ctor: new () => T): T {
@@ -284,6 +295,7 @@ duplicate.form.addEventListener('submit', (event) => {
   const newTitle = duplicateTitle.value.trim();
   startOperation(duplicate, async (signal) => {
     if (isReservedTitle(newTitle)) return showError(duplicate, signal, reservedTitleMessage(newTitle));
+    if (isTooLongTitleChange(newTitle, undefined)) return showError(duplicate, signal, LONG_TITLE_MESSAGE);
     const current = await settledOrShowError(duplicate, signal);
     if (current === undefined) return;
     try {
@@ -315,6 +327,7 @@ rename.form.addEventListener('submit', (event) => {
     if (current === undefined) return;
     // 予約する前からある new のページを New にするような、照合して同じタイトルのままのリネームはサーバも許す。
     if (isReservedTitleChange(newTitle, current.title)) return showError(rename, signal, reservedTitleMessage(newTitle));
+    if (isTooLongTitleChange(newTitle, current.title)) return showError(rename, signal, LONG_TITLE_MESSAGE);
     try {
       const response = await fetch(`/api/knot/pages/${encodeURIComponent(project)}/${encodeTitleForUrl(current.title)}/rename`, {
         method: 'POST',

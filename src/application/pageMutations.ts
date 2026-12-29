@@ -3,7 +3,7 @@ import { diffLines } from '../core/diff.ts';
 import { ulid } from '../core/id.ts';
 import { rewritePageLinks } from '../core/links.ts';
 import { OpsError, type Line, type LineOp } from '../core/ops.ts';
-import { isReservedTitleChange, titleLc } from '../core/title.ts';
+import { isReservedTitleChange, isTooLongTitleChange, MAX_TITLE_LENGTH, titleLc } from '../core/title.ts';
 import { opsHash } from '../storage/hash.ts';
 import { validateImportLines } from './importValidation.ts';
 import { derivePageData, type DerivedPageData } from './pageDerivedData.ts';
@@ -122,6 +122,11 @@ function prepareCommit(
   // 本文の置き換えは、どれもここを通る。予約する前からあるページの、照合して同じタイトルのままの編集は止めない。
   if (isReservedTitleChange(newTitle, current?.title)) {
     throw new BadCommitError(`reserved title: ${newTitle}`);
+  }
+  // 長すぎるタイトルのページは、URL の上限を超えて開けなくなる（#458）。import したページはタイトルとタイトル行の
+  // 表記が違うことがあるので、エディタと同じくタイトル行と比べる。
+  if (!deleted && isTooLongTitleChange(newTitle, current?.lines[0]?.text)) {
+    throw new BadCommitError(`title too long: at most ${MAX_TITLE_LENGTH} characters`);
   }
   const after: PageSnapshot = {
     id: pageId,

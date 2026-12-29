@@ -18,6 +18,7 @@ import { makeStorage } from '../helpers/storage.ts';
 import { assertRenameConflictContract } from '../helpers/renameContract.ts';
 import { assertUnknownPageContract } from '../helpers/unknownPageContract.ts';
 import { assertIconReferenceContract } from '../helpers/iconReferenceContract.ts';
+import { assertLongTitleContract } from '../helpers/longTitleContract.ts';
 import { assertReservedTitleContract } from '../helpers/reservedTitleContract.ts';
 
 const access = {
@@ -1356,6 +1357,15 @@ void test('D1 rename and delete throw the same UnknownPageError for a page the p
   const { server, db } = await testDatabase();
   try {
     await assertUnknownPageContract(await seedMutationProject(db), 'project-1', 'actor-1');
+  } finally {
+    await server.close();
+  }
+});
+
+void test('D1 rejects writes whose title is longer than the limit', async () => {
+  const { server, db } = await testDatabase();
+  try {
+    await assertLongTitleContract(await seedMutationProject(db), 'project-1', 'actor-1');
   } finally {
     await server.close();
   }

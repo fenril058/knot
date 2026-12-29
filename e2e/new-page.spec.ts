@@ -485,3 +485,65 @@ test('番号を付け直しても、タイトル行のカーソルを動かさ�
   await page.keyboard.type('-');
   await expect(page.locator('#editor-root .cm-line').first()).toHaveText('Ja-va_2');
 });
+
+// 長すぎるタイトルは URL の上限を超え、保存できず、保存できてもページを開けない（#458）。
+test('長すぎるタイトルは保存せず理由を出し、短くすると保存する', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'long-title', 'long-title-e2e');
+  const commits = countCommits(page);
+  await openNewPage(page, project);
+  await page.keyboard.insertText('あ'.repeat(2000));
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('body');
+  await waitLongerThanAutosave(page);
+  await expect(page.locator('#save-status')).toHaveText('タイトルが長すぎます（500 文字まで）');
+  expect(commits.count()).toBe(0);
+
+  // 長い行は折り返すので、End では行の終わりまで選べない。
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('Short');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('body');
+
+  await expect(page.locator('#save-status')).toHaveText('保存済み');
+  await expect(page).toHaveURL(`/${project}/Short`);
+  expect(await pageLines(page, project, 'Short')).toEqual(['Short', 'body']);
+});
+
+test('ページ操作のリネームと複製でも、長すぎるタイトルは送らずに理由を出す', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'long-title-menu', 'long-title-e2e');
+  await createPageIn(page, project, 'Source', ['body']);
+  await page.goto(`/${project}/Source`);
+  for (const operation of ['rename', 'duplicate']) {
+    await page.locator('summary[aria-label="ページの操作"]').click();
+    await page.locator(`#${operation}-button`).click();
+    const dialog = page.locator(`#${operation}-dialog`);
+    await page.locator(`#${operation}-title`).fill('あ'.repeat(501));
+    await dialog.locator('button[type="submit"]').click();
+    await expect(dialog).toContainText('タイトルが長すぎます（500 文字まで）');
+    await dialog.locator('[data-dialog-close]').click();
+    await page.reload();
+  }
+  expect(await pageTitles(page, project)).toEqual(['Source']);
+});
+
+// 前の版で再送が止まらなくなった下書き。長いタイトルのコミットを送信中のまま、短く直したタイトルが残っている。
+test('長いタイトルで再送が止まらなくなった下書きを戻すと、直したタイトルで保存する', async ({ page }, testInfo) => {
+  const project = await createProject(page, testInfo, 'long-title-restore', 'long-title-e2e');
+  await page.goto(`/${project}`);
+  await page.evaluate(({ key, title }) => {
+    localStorage.setItem(key, JSON.stringify({
+      commitId: 'stuck-long-title',
+      baseVersion: 0,
+      ops: [{ type: 'insert', id: 'stuck-title', after: '_head', text: title }],
+      baseLines: [],
+      title,
+      draftTexts: ['Fixed', 'body'],
+    }));
+  }, { key: `knot:pending:${project}/title:/editor:stuck`, title: 'あ'.repeat(2000) });
+  await page.goto(`/${project}/new`);
+  await page.locator('#recovery-records button').first().click();
+
+  await expect(page.locator('#save-status')).toHaveText('保存済み');
+  expect(await pageTitles(page, project)).toEqual(['Fixed']);
+  expect(await pageLines(page, project, 'Fixed')).toEqual(['Fixed', 'body']);
+});
